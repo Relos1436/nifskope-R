@@ -409,13 +409,20 @@ the back faces. Paint says roughly where; grow makes it solid. The spell says
 so outright when the selection does not enclose a volume.
 
 **The hull is built by `Create Convex Shapes` itself, not by a second
-generator.** The spell narrows the shape the scene is holding to the painted
-faces, runs the ordinary spell over it — its dialog, its Qhull roundoff
-setting, its CoACD decomposition, its vertex merging, its attach logic — and
-puts the shape back. So "from selection" differs from the normal path in the
-faces it is given and in nothing else, and there is no second implementation to
-keep in step. ALPHA 12 had its own smaller dialog and its own hull code; both
-are gone.
+generator.** The spell hands `Create Convex Shapes` the painted faces as a
+filter and runs it — its dialog, its Qhull roundoff setting, its CoACD
+decomposition, its vertex merging, its attach logic. So "from selection"
+differs from the normal path in the faces it is given and in nothing else, and
+there is no second implementation to keep in step. ALPHA 12 had its own smaller
+dialog and its own hull code; both are gone.
+
+The filter is read where the geometry is read, in `getShapeData`, so the
+vertices still arrive with the node transform applied and the Havok scale
+divided out, and only the vertices the painted faces actually use are emitted
+— the hull solver is handed the vertex list itself, so an unused vertex left in
+it would quietly enlarge the hull. Until ALPHA 12.3 the spell instead narrowed
+the live `Shape`'s own triangle list for the duration and put it back
+afterwards; see below for why that could not work.
 
 The paragraph below described a `Grow` setting that belonged to that second
 generator and no longer exists. The enclosure problem it addressed is real, and
@@ -438,6 +445,54 @@ defaulted, and hulls accumulate: if the collision object already has a
 That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
+
+### Two crashes in the generator (ALPHA 12.3)
+
+Generating a hull from a painted selection crashed NifSkope. Windows Error
+Reporting put the fault in `Qt6Core.dll` at `QObjectPrivate::deleteChildren`,
+minutes after the generation and nowhere near it, which is the signature of a
+corrupted heap rather than of a bad pointer at the point of the crash. There
+were two causes, both of them writes past the end of memory that was no longer
+ours, and both are now fixed.
+
+**The narrowed shape was put back into freed memory.** `Create Convex Shape
+from Selection` held a `Shape *`, swapped its triangle list for the painted
+faces, ran the generator and put the list back. That pointer is not safe to
+hold across the generator. The generator writes to the nif, which emits
+`linksChanged`, which sets `GLView::doCompile`; and it opens dialogs — the
+settings dialog always, and upstream's "combine into a list shape?" question
+whenever the weapon already has collision. Those dialogs run their own event
+loop, a repaint gets through it, and the repaint is what acts on `doCompile`:
+`paintGL` calls `Scene::make`, which calls `Scene::clear`, which deletes every
+`Shape` in the scene. The two assignments that put the triangle list back then
+wrote two `QVector`s into a freed object. It survived the first test because
+that weapon had no collision yet, so the question never appeared and no event
+loop ran at the wrong moment. The fix is the face filter described above:
+nothing holds a `Shape *` across the generator any more, and the pointer is set
+to `nullptr` at the point where it stops being valid so that the compiler
+catches any reuse.
+
+**A degenerate plane triple produced a NaN hull vertex, and the vertex merge
+then indexed the list with an uninitialised index.** This one is upstream's,
+found by reading a `-Wmaybe-uninitialized` warning that the fork's build had
+been printing all along. The shrink step intersects every triple of hull planes
+and keeps the points that lie inside the rest. It guards the triple with a
+determinant test, but the three divisions that follow each have their own
+denominator, and when every plane of a triple is nearly parallel to the x axis
+— which a flat painted region makes commonplace — `x` comes out as infinity or
+NaN. Nothing downstream caught it: the inside test is `h > 0.000001`, which is
+false for NaN, so a NaN point was accepted as a hull vertex. The merge loop
+that follows searches for the closest pair of vertices with `d < d_merge` from
+a starting `d_merge` of infinity — also false for every NaN — so it found no
+pair at all and left `i_merge` and `j_merge` uninitialised, then wrote
+`hullVertsShrunk[i_merge]`, a `QList` subscript with no bounds check. The point
+is now rejected unless all three coordinates are finite, and the merge indices
+start at -1 with the loop breaking rather than indexing when the search finds
+nothing.
+
+Painting makes both of these far more likely than the ordinary path does: a
+painted patch is a small, flat, often single-sided piece of mesh, which is
+exactly the input that degenerates.
 
 ### A click takes what the brush covers (ALPHA 12.2)
 
@@ -626,7 +681,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.2 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.3 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -678,6 +733,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12 | paint a region of a mesh and build one hull from it: brush, grow to crease, grow to island |
 | ALPHA 12.1 | region select toggles off and keeps its selection; middle-button pan can no longer be starved by a stale button bit |
 | ALPHA 12.2 | a click takes only what the brush covers; the mesh shows its edges while the mode is on; the hull is built by `Create Convex Shapes` itself |
+| ALPHA 12.3 | fixed two heap-corrupting crashes in hull generation: a `Shape` written after the scene freed it, and a NaN hull vertex that left the vertex merge indexing out of bounds. Stage timings print to the Messages window |
 
 ## Not done
 

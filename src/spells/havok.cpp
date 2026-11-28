@@ -23,10 +23,12 @@
 #include <QMap>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSet>
 #include <QSettings>
 #include <QSpinBox>
 
 #include <algorithm>
+#include <cmath>
 
 // Brief description is deliberately not autolinked to class Spell
 /*! \file havok.cpp
@@ -70,7 +72,7 @@ public:
 			if ( GLView * ogl = w->getGLView(); ogl )
 				scene = ogl->getScene();
 		}
-		if ( !scene && scene->renderer )
+		if ( !scene || !scene->renderer )
 			return false;
 		QModelIndex iBlock = nif->getBlockIndex( index );
 		if ( auto node = scene->getNode( nif, iBlock ); node )
@@ -84,8 +86,21 @@ public:
 		void removeDuplicateVertices();
 	};
 
+	//! ACP: build from only these faces of one shape, instead of whole shapes.
+	//!
+	//! Set by Create Convex Shape from Selection.  It is a filter rather than
+	//! a replacement mesh so that the geometry still comes from the one place
+	//! that knows how to read it -- with the node transform applied and the
+	//! Havok scale divided out -- and so that nothing has to hold a pointer
+	//! to a Shape across this spell.  That pointer is not safe to hold: this
+	//! spell edits the nif and opens dialogs, and a repaint during one of them
+	//! rebuilds the scene and deletes every Shape in it.
+	const QSet<quint32> *	acpFaceFilter = nullptr;
+	int	acpFaceFilterShape = -1;
+
 	static float getHavokScale( const NifModel * nif );
-	static void getShapeData( QVector<MeshData> & meshes, NifModel * nif, const Node * node, int rootNode );
+	static void getShapeData( QVector<MeshData> & meshes, NifModel * nif, const Node * node, int rootNode,
+								const QSet<quint32> * faceFilter = nullptr, int faceFilterShape = -1 );
 	static void createConvexShapes( QVector<MeshData> & meshes, CoACD & coacd );
 	static void addLabel( QBoxLayout * parent, const QString & l );
 	static QDoubleSpinBox * addSpinBox( QBoxLayout * parent, const QString & l,
@@ -171,10 +186,11 @@ public:
 				if ( GLView * ogl = w->getGLView(); ogl )
 					scene = ogl->getScene();
 			}
-			if ( !scene && scene->renderer )
+			if ( !scene || !scene->renderer )
 				return index;
 			if ( auto node = scene->getNode( nif, iBlock ); node )
-				getShapeData( meshes, nif, node, nif->getBlockNumber( iParent ) );
+				getShapeData( meshes, nif, node, nif->getBlockNumber( iParent ),
+								acpFaceFilter, acpFaceFilterShape );
 		}
 		if ( meshes.isEmpty() )
 			return index;
@@ -443,6 +459,19 @@ public:
 								float z = ( (a1*b2-a2*b1)*(a1*d3-a3*d1) - (a1*b3-a3*b1)*(a1*d2-a2*d1) ) / ( (a1*b2-a2*b1)*(a1*c3-a3*c1) - (a1*b3-a3*b1)*(a1*c2-a2*c1) );
 								float y = ( (a1*d2-a2*d1) - (a1*c2-a2*c1)*z ) / (a1*b2-a2*b1);
 								float x = ( d1 - b1*y - c1*z ) / a1;
+								// ACP: the determinant test above is not enough to make this
+								// point finite.  Each of the three divisions has its own
+								// denominator, and when every plane of the triple is nearly
+								// parallel to the x axis -- which a flat painted region makes
+								// commonplace -- a1 is near zero and x comes out as inf or
+								// NaN.  Nothing downstream catches that: the side test below
+								// compares with >, which is false for NaN, so a NaN point was
+								// accepted as a hull vertex, and the merge loop that follows
+								// then found no finite nearest pair and indexed the vertex
+								// list with an uninitialised index.  That wrote past the end
+								// of the list and corrupted the heap.
+								if ( !( std::isfinite( x ) && std::isfinite( y ) && std::isfinite( z ) ) )
+									continue;
 								Vector3 P = Vector3( x, y, z );
 								
 								// check if point is on the correct side of all other planes
@@ -490,7 +519,10 @@ public:
 						// find the smallest distance between any two vertices by checking every
 						// pair. if the current checked pair is smallest found so far, record
 						// that distance and the indices of the two vertices.
-						int i_merge, j_merge;
+						// ACP: -1 so that a search which finds nothing -- fewer than two
+						// vertices, or distances that are all NaN -- cannot be mistaken for
+						// a search that found the pair at index zero.
+						int i_merge = -1, j_merge = -1;
 						// begin by setting an initial distance to check against
 						float d_merge = INFINITY;
 						
@@ -512,6 +544,9 @@ public:
 							}
 						}
 						
+						if ( i_merge < 0 || j_merge < 0 )
+							break;		// no pair to merge; leave the rest as they are
+
 						// combine two vertices with the smallest distance apart
 						Vector3 v1 = Vector3( hullVertsShrunk[i_merge] );
 						int w1 = avg_weights[i_merge];
@@ -741,7 +776,8 @@ float spCreateCVS::getHavokScale( const NifModel * nif )
 	return havokConst;
 }
 
-void spCreateCVS::getShapeData( QVector<MeshData> & meshes, NifModel * nif, const Node * node, int rootNode )
+void spCreateCVS::getShapeData( QVector<MeshData> & meshes, NifModel * nif, const Node * node, int rootNode,
+								const QSet<quint32> * faceFilter, int faceFilterShape )
 {
 	if ( !node )
 		return;
@@ -749,12 +785,57 @@ void spCreateCVS::getShapeData( QVector<MeshData> & meshes, NifModel * nif, cons
 	if ( !s ) {
 		const auto &	c = node->getChildren().list();
 		for ( auto n : c )
-			getShapeData( meshes, nif, n, rootNode );
+			getShapeData( meshes, nif, n, rootNode, faceFilter, faceFilterShape );
 		return;
 	}
 
 	if ( s->verts.isEmpty() || s->triangles.isEmpty() )
 		return;
+
+	// ACP: with a face filter, only the painted faces of the one shape they
+	// were painted on contribute, and only the vertices those faces use --
+	// the hull solver is handed the vertex list itself, so an unused vertex
+	// left in it would quietly enlarge the hull.  Every other shape under
+	// the node is skipped: "from selection" means from the selection.
+	if ( faceFilter ) {
+		if ( s->id() != faceFilterShape )
+			return;
+
+		QList<quint32>	faces( faceFilter->constBegin(), faceFilter->constEnd() );
+		std::sort( faces.begin(), faces.end() );		// same faces, same hull
+
+		if ( meshes.isEmpty() )
+			meshes.resize( 1 );
+		MeshData &	m = meshes.last();
+		const Transform &	trans = s->localTrans( rootNode );
+		float	havokScale = getHavokScale( nif );
+		QHash<quint32, unsigned int>	remap;
+
+		for ( quint32 t : faces ) {
+			if ( qsizetype( t ) >= s->triangles.size() )
+				continue;
+			const Triangle &	tri = s->triangles.at( qsizetype( t ) );
+			unsigned int	v[3];
+			bool	ok = true;
+			for ( int e = 0; e < 3; e++ ) {
+				quint32	iOld = quint32( tri[e] );
+				if ( qsizetype( iOld ) >= s->verts.size() ) {
+					ok = false;
+					break;
+				}
+				if ( auto i = remap.constFind( iOld ); i != remap.constEnd() ) {
+					v[e] = i.value();
+				} else {
+					v[e] = (unsigned int) m.verts.size();
+					remap.insert( iOld, v[e] );
+					m.verts.append( trans * s->verts.at( qsizetype( iOld ) ) / havokScale );
+				}
+			}
+			if ( ok )
+				m.indices << v[0] << v[1] << v[2];
+		}
+		return;
+	}
 
 	if ( meshes.isEmpty() )
 		meshes.resize( 1 );
@@ -1298,74 +1379,66 @@ QModelIndex spCVSFromRegion::cast( NifModel * nif, const QModelIndex & index )
 	if ( !s )
 		return index;
 
-	// The painted faces, with their vertices renumbered down to just the ones
-	// those faces use.
-	QVector< Triangle >	selTris;
-	QVector< Vector3 >	selVerts;
-	QHash< quint32, quint16 >	remap;
-
+	// The painted faces, and the vertices they use, read now -- before
+	// anything below can rebuild the scene -- so that too small a selection is
+	// refused here with an explanation instead of quietly producing nothing.
+	// Out of range indices are dropped rather than trusted: triangle numbers
+	// are not persistent, and a stale one would otherwise read past the end.
+	QSet<quint32>	faces;
+	QSet<quint32>	usedVerts;
 	for ( quint32 t : scene->regionTris ) {
 		if ( qsizetype( t ) >= s->triangles.size() )
 			continue;
 		const Triangle &	tri = s->triangles.at( qsizetype( t ) );
-		quint16	v[3];
-		bool	ok = true;
-		for ( int e = 0; e < 3; e++ ) {
-			quint32	old = quint32( tri[e] );
-			if ( qsizetype( old ) >= s->verts.size() ) {
-				ok = false;
-				break;
-			}
-			auto	i = remap.constFind( old );
-			if ( i != remap.constEnd() ) {
-				v[e] = i.value();
-			} else {
-				if ( selVerts.size() >= 65535 ) {
-					ok = false;
-					break;
-				}
-				v[e] = quint16( selVerts.size() );
-				remap.insert( old, v[e] );
-				selVerts.append( s->verts.at( qsizetype( old ) ) );
-			}
+		if ( qsizetype( quint32( tri[0] ) ) >= s->verts.size()
+			|| qsizetype( quint32( tri[1] ) ) >= s->verts.size()
+			|| qsizetype( quint32( tri[2] ) ) >= s->verts.size() ) {
+			continue;
 		}
-		if ( ok )
-			selTris.append( Triangle( v[0], v[1], v[2] ) );
+		faces.insert( t );
+		for ( int e = 0; e < 3; e++ )
+			usedVerts.insert( quint32( tri[e] ) );
 	}
 
-	if ( selTris.size() < 2 || selVerts.size() < 4 ) {
+	if ( faces.size() < 2 || usedVerts.size() < 4 ) {
 		QMessageBox::warning( nullptr, "NifSkope",
 			Spell::tr( "The selection covers %1 faces and %2 vertices. A convex hull needs at least four"
 					   " vertices that are not all in one plane -- paint more of the mesh, or press B to"
 					   " grow the selection." )
-				.arg( selTris.size() ).arg( selVerts.size() ) );
+				.arg( faces.size() ).arg( usedVerts.size() ) );
 		return index;
 	}
 
+	int	shapeBlockNum = s->id();
+	QModelIndex	shapeBlock = nif->getBlockIndex( shapeBlockNum );
+
+	// Nothing may hold a Shape pointer across the generation below.  It edits
+	// the nif, which marks the scene for a rebuild, and it opens dialogs,
+	// whose event loops let a repaint through -- and that repaint is what
+	// performs the rebuild, deleting every Shape in the scene.  An earlier
+	// version narrowed this Shape's own triangle list for the duration and put
+	// it back afterwards; putting it back wrote into freed memory and
+	// corrupted the heap, which crashed NifSkope minutes later somewhere
+	// unrelated.  So the selection is passed down as a filter instead, and the
+	// pointer is dropped here, where the compiler will catch its reuse.
+	s = nullptr;
+	scene = nullptr;
+
 	// Rather than keeping a second hull generator in step with the first, this
 	// runs the ordinary Create Convex Shapes spell -- its dialog, its Qhull
-	// settings, its CoACD decomposition, its vertex merging, its attach
-	// logic -- over a temporarily narrowed shape.  The generator takes its
-	// mesh from the Shape the scene is already holding, so narrowing that to
-	// the painted faces is all it takes to make "from selection" mean what it
-	// says.  The shape is put back immediately, and nothing about the file
-	// has been touched by the narrowing: it is scene state, rebuilt from the
-	// nif on the next change anyway.
-	QVector< Triangle >	savedTris = s->triangles;
-	QVector< Vector3 >	savedVerts = s->verts;
+	// settings, its CoACD decomposition, its vertex merging, its attach logic
+	// -- over just the painted faces.
+	spCreateCVS	gen;
+	gen.acpFaceFilter = &faces;
+	gen.acpFaceFilterShape = shapeBlockNum;
 
-	s->triangles = selTris;
-	s->verts = selVerts;
-
-	QModelIndex	shapeBlock = nif->getBlockIndex( nif->getBlockNumber( scene->regionShape ) );
-	QModelIndex	result = spCreateCVS().cast( nif, shapeBlock );
-
-	s->triangles = savedTris;
-	s->verts = savedVerts;
+	QModelIndex	result = gen.cast( nif, shapeBlock );
 
 	// The faces that were just built from are cleared, so a second build does
-	// not silently repeat the same hull.
-	scene->clearRegionSelection();
+	// not silently repeat the same hull.  The scene is looked up again because
+	// the generation may have rebuilt it.
+	if ( Scene * sc = getScene( nif ); sc )
+		sc->clearRegionSelection();
 
 	return result;
 }
