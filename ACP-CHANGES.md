@@ -446,6 +446,25 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
+### The selection survives the build (ALPHA 12.4)
+
+Building a hull used to clear the faces it was built from. It no longer
+does: a region is usually worth a second look -- grow it, add the back
+faces, build again -- and the hull that was just made is easy to mistake on
+screen for the selection it came from. It is cleared only on request, by
+`Clear Painted Selection` or Esc.
+
+Keeping it took more than deleting the call that cleared it. The build
+rewrites the nif, which rebuilds the scene, and `Scene::clear` was throwing
+the selection away on the way through -- so a selection could never outlive
+the build made from it. The selection holds no pointer into the scene (a
+persistent model index and a set of triangle numbers), so it is kept across
+the rebuild and revalidated against the new scene at the end of
+`Scene::make`: the shape has to still be there and still have the triangle
+count it had when the faces were painted, or the selection is dropped.
+`Scene::update` uses the same check, so there is one rule about when
+painted faces stop meaning what they meant, in one place.
+
 ### Two crashes in the generator (ALPHA 12.3)
 
 Generating a hull from a painted selection crashed NifSkope. Windows Error
@@ -681,7 +700,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.3 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.4 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -734,6 +753,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.1 | region select toggles off and keeps its selection; middle-button pan can no longer be starved by a stale button bit |
 | ALPHA 12.2 | a click takes only what the brush covers; the mesh shows its edges while the mode is on; the hull is built by `Create Convex Shapes` itself |
 | ALPHA 12.3 | fixed two heap-corrupting crashes in hull generation: a `Shape` written after the scene freed it, and a NaN hull vertex that left the vertex merge indexing out of bounds. Stage timings print to the Messages window |
+| ALPHA 12.4 | a painted selection survives the hull built from it, and the scene rebuild that follows; it clears only on request |
 
 ## Not done
 

@@ -149,8 +149,12 @@ void Scene::clear( [[maybe_unused]] bool flushTextures )
 	roots.clear();
 	shapes.clear();
 
-	// ACP: the shapes these triangle indices belong to have just been deleted.
-	clearRegionSelection();
+	// ACP: the painted selection deliberately survives this.  Building a hull
+	// rewrites the nif, which rebuilds the scene, so clearing here would mean
+	// a selection could never outlive the build made from it.  Nothing in the
+	// selection points at a Shape -- it is a persistent model index and a set
+	// of triangle numbers -- so it is safe to keep, and it is revalidated
+	// against the rebuilt scene at the end of make().
 
 	animGroups.clear();
 	animTags.clear();
@@ -183,22 +187,8 @@ void Scene::update( const NifModel * nif, const QModelIndex & index )
 		for ( Node * node : nodes.list() )
 			node->update( nif, block );
 
-		// ACP: triangle indices are not persistent.  If the edit just made
-		// changed how many triangles the selected shape has, the selected
-		// indices now mean different faces, so the selection is dropped
-		// rather than silently building a hull from the wrong ones.  A
-		// reorder that keeps the count is not caught -- bounds are still
-		// checked, so the worst case is a wrong hull, never a crash.
-		if ( isSelModeRegion() && !regionTris.isEmpty() && regionShape.isValid() ) {
-			int	b = nif->getBlockNumber( regionShape );
-			for ( Shape * s : shapes ) {
-				if ( s && s->id() == b ) {
-					if ( s->triangles.size() != regionTriCount )
-						clearRegionSelection();
-					break;
-				}
-			}
-		}
+		// ACP: the edit may have changed the shape the faces were painted on.
+		validateRegionSelection();
 	} else {
 		properties.validate();
 		nodes.validate();
@@ -273,6 +263,34 @@ void Scene::setRegionSelect( bool on )
 }
 
 // ACP
+//! Drop the painted selection unless it still means what it meant.
+//!
+//! Triangle numbers are not persistent: they index whatever triangle list the
+//! shape has right now.  The shape is found again by block number through a
+//! persistent model index, and the triangle count is compared with the count
+//! recorded when the faces were painted.  A reorder that keeps the count is
+//! not caught -- every use of these numbers is bounds checked, so the worst
+//! case there is a hull built from the wrong faces, never a read past the end.
+void Scene::validateRegionSelection()
+{
+	if ( regionTris.isEmpty() )
+		return;
+	if ( !( nifModel && regionShape.isValid() ) ) {
+		clearRegionSelection();
+		return;
+	}
+
+	int	b = nifModel->getBlockNumber( regionShape );
+	for ( Shape * s : shapes ) {
+		if ( s && s->id() == b ) {
+			if ( s->triangles.size() != regionTriCount )
+				clearRegionSelection();
+			return;
+		}
+	}
+	clearRegionSelection();		// the shape it was painted on is no longer here
+}
+
 void Scene::clearRegionSelection()
 {
 	regionShape = QPersistentModelIndex();
@@ -298,6 +316,12 @@ void Scene::make( NifModel * nif, bool flushTextures )
 		return;
 
 	update( nif, QModelIndex() );
+
+	// ACP: the scene the painted triangle numbers were recorded against has
+	// just been rebuilt.  Same file and same mesh means the same numbers --
+	// but if this rebuild came from a different file, or the shape itself
+	// changed, they mean nothing now and are dropped.
+	validateRegionSelection();
 
 	if ( !animGroups.contains( animGroup ) ) {
 		if ( animGroups.isEmpty() )

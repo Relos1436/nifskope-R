@@ -1441,12 +1441,10 @@ QModelIndex spCVSFromRegion::cast( NifModel * nif, const QModelIndex & index )
 
 	QModelIndex	result = gen.cast( nif, shapeBlock );
 
-	// The faces that were just built from are cleared, so a second build does
-	// not silently repeat the same hull.  The scene is looked up again because
-	// the generation may have rebuilt it.
-	if ( Scene * sc = getScene( nif ); sc )
-		sc->clearRegionSelection();
-
+	// The selection stays painted.  A region usually needs a second look --
+	// grow it, add the back faces, build again -- and the hull that was just
+	// made is easy to mistake for the selection it came from.  It is cleared
+	// only when asked for: Clear Painted Selection on the Havok page, or Esc.
 	return result;
 }
 

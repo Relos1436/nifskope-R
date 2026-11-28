@@ -208,6 +208,7 @@ public:
 	//! pass, which would stack the overlay's alpha on itself.
 	mutable bool regionOverlayDrawn = false;
 	void clearRegionSelection();
+	void validateRegionSelection();
 	//! Turn region select on or off without losing the selection.
 	void setRegionSelect( bool on );
 
