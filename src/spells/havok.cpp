@@ -1543,6 +1543,50 @@ QModelIndex spCVSFromRegion::cast( NifModel * nif, const QModelIndex & index )
 REGISTER_SPELL( spCVSFromRegion )
 
 
+//! Throws away the painted face selection
+//!
+//! Esc does the same from the viewport, but the viewport has to have focus for
+//! that, and the obvious place to look for it is the menu you reached to build
+//! the hull from.
+class spClearRegionSelection final : public Spell
+{
+public:
+	QString name() const override final { return Spell::tr( "Clear Painted Selection" ); }
+	QString page() const override final { return Spell::tr( "Havok" ); }
+
+	bool isApplicable( const NifModel * nif, const QModelIndex & index ) override final
+	{
+		if ( !( nif && index.isValid() ) )
+			return false;
+
+		Scene *	scene = spCVSFromRegion::getScene( nif );
+		if ( !( scene && scene->isSelModeRegion() && scene->regionShape.isValid()
+				&& !scene->regionTris.isEmpty() ) )
+			return false;
+
+		int	b = nif->getBlockNumber( nif->getBlockIndex( index ) );
+		if ( b < 0 )
+			return false;
+		int	shapeBlock = nif->getBlockNumber( scene->regionShape );
+		return ( b == shapeBlock || b == nif->getParent( shapeBlock ) );
+	}
+
+	QModelIndex cast( NifModel * nif, const QModelIndex & index ) override final
+	{
+		if ( Scene * scene = spCVSFromRegion::getScene( nif ); scene ) {
+			scene->clearRegionSelection();
+			if ( NifSkope * w = dynamic_cast< NifSkope * >( nif->getWindow() ); w ) {
+				if ( GLView * ogl = w->getGLView(); ogl )
+					ogl->update();
+			}
+		}
+		return index;
+	}
+};
+
+REGISTER_SPELL( spClearRegionSelection )
+
+
 //! Transforms Havok constraints
 class spConstraintHelper final : public Spell
 {

@@ -1155,6 +1155,12 @@ void GLView::regionBrush( const QPointF & pos1, const QPointF & pos2, bool erase
 	Shape *	target = regionTargetShape();
 	bool	changed = false;
 
+	// Faces are counted first and taken afterwards, so a face that only
+	// catches the very edge of the brush -- a sliver one or two pixels wide,
+	// which at a glancing angle can belong to a section nowhere near the one
+	// being painted -- is not taken along with the face under the cursor.
+	QHash< quint32, int >	hits;
+
 	for ( int i = 0; i < steps; i++ ) {
 		double	f = ( steps > 1 ? double( i ) / double( steps - 1 ) : 0.0 );
 		int	cx = int( a.x() + ( ( b.x() - a.x() ) * f ) + 0.5 );
@@ -1199,14 +1205,24 @@ void GLView::regionBrush( const QPointF & pos1, const QPointF & pos2, bool erase
 				if ( !target || qsizetype( tri ) >= target->triangles.size() )
 					continue;
 
-				if ( erase ) {
-					if ( scene->regionTris.remove( tri ) )
-						changed = true;
-				} else if ( !scene->regionTris.contains( tri ) ) {
-					scene->regionTris.insert( tri );
-					changed = true;
-				}
+				hits[tri] = hits.value( tri, 0 ) + 1;
 			}
+		}
+	}
+
+	// One pixel is enough for a brush small enough to be aiming at one face.
+	int	minPixels = ( radius >= 4 ? 2 : 1 );
+
+	for ( auto it = hits.constBegin(); it != hits.constEnd(); ++it ) {
+		if ( it.value() < minPixels )
+			continue;
+		quint32	tri = it.key();
+		if ( erase ) {
+			if ( scene->regionTris.remove( tri ) )
+				changed = true;
+		} else if ( !scene->regionTris.contains( tri ) ) {
+			scene->regionTris.insert( tri );
+			changed = true;
 		}
 	}
 
@@ -1287,14 +1303,25 @@ static inline Vector3 regionFaceNormal( const QVector< Vector3 > & verts, const 
 
 void GLView::regionGrow( bool toIsland )
 {
-	Shape *	s = regionTargetShape();
-	if ( !s || scene->regionTris.isEmpty() )
+	if ( scene->regionTris.isEmpty() )
 		return;
+
+	scene->regionTris = regionFlood( scene->regionTris, toIsland );
+	update();
+}
+
+QSet< quint32 > GLView::regionFlood( const QSet< quint32 > & seeds, bool toIsland ) const
+{
+	QSet< quint32 >	sel( seeds );
+
+	Shape *	s = regionTargetShape();
+	if ( !s || seeds.isEmpty() )
+		return sel;
 
 	const QVector< Triangle > &	tris = s->triangles;
 	const QVector< Vector3 > &	verts = s->verts;
 	if ( tris.isEmpty() || verts.isEmpty() )
-		return;
+		return sel;
 
 	QVector< int >	rep;
 	buildWeldedVertexMap( verts, rep );
@@ -1327,12 +1354,11 @@ void GLView::regionGrow( bool toIsland )
 	float	cosLimit = std::cos( scene->regionCreaseAngle * float( M_PI ) / 180.0f );
 
 	QList< int >	queue;
-	for ( quint32 t : scene->regionTris ) {
+	for ( quint32 t : sel ) {
 		if ( qsizetype( t ) < tris.size() )
 			queue.append( int( t ) );
 	}
 
-	QSet< quint32 > &	sel = scene->regionTris;
 	while ( !queue.isEmpty() ) {
 		int	i = queue.takeLast();
 		int	a[3];
@@ -1357,7 +1383,44 @@ void GLView::regionGrow( bool toIsland )
 		}
 	}
 
-	update();
+	return sel;
+}
+
+// The one face under the cursor, as a single-pixel pick.  Used to decide what
+// a click means: a click on a face that is already painted drops its whole
+// section, a click on a bare face takes one.
+bool GLView::regionFaceAt( const QPointF & pos, quint32 & tri )
+{
+	if ( !( model && scene->isSelModeRegion() && isValid() && isVisible() && scene->renderer ) )
+		return false;
+
+	QList<DrawFunc>	df;
+	df << &Scene::drawShapes;
+
+	QImage	img;
+	bool	ok = false;
+	{
+		auto	prvContext = pushGLContext();
+		scene->renderer->setViewport( 0, 0, pixelWidth, pixelHeight );
+		glProjection();
+		ok = renderSelectionImage( scene, df, int( Scene::SelObject ) | int( Scene::SelTriangle ), img );
+		popGLContext( prvContext );
+	}
+	if ( !ok )
+		return false;
+
+	double	p = devicePixelRatioF();
+	int	id = decodeSelectionPixel( img, int( pos.x() * p + 0.5 ), int( pos.y() * p + 0.5 ) );
+	if ( id < 0 )
+		return false;
+
+	int	blockNum = id & 0x7FFF;
+	Shape *	target = regionTargetShape();
+	if ( target && blockNum != model->getBlockNumber( scene->regionShape ) )
+		return false;		// a different shape: the selection belongs to one
+
+	tri = quint32( (unsigned int) id >> 15 );
+	return true;
 }
 
 void GLView::center()
@@ -2368,13 +2431,23 @@ void GLView::mouseMoveEvent( QMouseEvent * event )
 
 	// ACP: a paint stroke, not a camera move.  Sampled from the last position
 	// to this one so a fast drag does not leave gaps.
+	//
+	// event->buttons() is authoritative during a move, so a stroke whose
+	// release never arrived -- which is what the workaround above exists for,
+	// and a right-click to reach the Havok menu is exactly how it happens --
+	// ends here, and takes the stale Left bit with it.  That bit matters well
+	// beyond painting: the camera chain below is an if/else, and a Left bit
+	// nobody is holding takes the first branch and starves everything after.
 	if ( regionPainting ) {
-		if ( buttonMask & Qt::LeftButton ) {
+		if ( !( event->buttons() & Qt::LeftButton ) ) {
+			regionPainting = false;
+			mouseButtonState = mouseButtonState & ~( std::uint32_t( Qt::LeftButton ) );
+			buttonMask = buttonMask & ~Qt::MouseButtons( Qt::LeftButton );
+		} else {
 			regionBrush( lastPos, newPos, regionErasing );
 			lastPos = newPos;
 			return;
 		}
-		regionPainting = false;
 	}
 
 	// ACP: the brush is drawn as the cursor, so it has to follow the size, and
@@ -2387,7 +2460,15 @@ void GLView::mouseMoveEvent( QMouseEvent * event )
 		regionCursorRadius = -1;
 	}
 
-	if ( ( buttonMask & Qt::LeftButton ) && !kbd( Key_MoveCam ) ) {
+	// ACP: the middle button is tested FIRST, where it used to come after the
+	// left.  Holding the wheel means pan and nothing else, so it should not be
+	// reachable only when no other bit happens to be set -- a left bit left
+	// behind by a lost release used to take panning away completely, with
+	// nothing on screen to say why.
+	if ( buttonMask & Qt::MiddleButton ) {
+		float d = axis / (qMax( width(), height() ) + 1);
+		mouseMov += Vector3( dx * d, -dy * d, 0.0f );
+	} else if ( ( buttonMask & Qt::LeftButton ) && !kbd( Key_MoveCam ) ) {
 		if ( kbd( Key_RotateXY ) || kbd( Key_RotateZ ) || kbd( Key_Scale ) || kbd( Key_TranslateXY ) )
 			transformItem( dx, dy );
 		else if ( !frontalLight && ( event->modifiers() & Qt::ShiftModifier )
@@ -2395,7 +2476,7 @@ void GLView::mouseMoveEvent( QMouseEvent * event )
 			rotateLight( dy * 0.5f, dx * 0.5f );
 		else
 			mouseRot += Vector3( dy * 0.5f, 0.0f, dx * 0.5f );
-	} else if ( ( buttonMask & Qt::MiddleButton ) || ( ( buttonMask & Qt::LeftButton ) && kbd( Key_MoveCam ) ) ) {
+	} else if ( ( buttonMask & Qt::LeftButton ) && kbd( Key_MoveCam ) ) {
 		float d = axis / (qMax( width(), height() ) + 1);
 		mouseMov += Vector3( dx * d, -dy * d, 0.0f );
 	} else if ( buttonMask & Qt::RightButton ) {
@@ -2423,7 +2504,13 @@ void GLView::mousePressEvent( QMouseEvent * event )
 	if ( scene->isSelModeRegion() && event->button() == Qt::LeftButton
 	     && !( event->modifiers() & ( Qt::ShiftModifier | Qt::AltModifier ) ) ) {
 		regionPainting = true;
-		regionErasing = bool( event->modifiers() & Qt::ControlModifier );
+		// What a stroke does is decided by the face it starts on: starting on
+		// painted ground erases, starting on bare ground paints, so clicking
+		// a painted section is how you drop it.  Ctrl erases either way.
+		regionStrokeBefore = scene->regionTris;
+		regionSeedValid = regionFaceAt( lastPos, regionSeedTri );
+		regionSeedWasSelected = ( regionSeedValid && scene->regionTris.contains( regionSeedTri ) );
+		regionErasing = ( regionSeedWasSelected || bool( event->modifiers() & Qt::ControlModifier ) );
 		regionBrush( lastPos, lastPos, regionErasing );
 	}
 }
@@ -2436,8 +2523,28 @@ void GLView::mouseReleaseEvent( QMouseEvent * event )
 	// block out from under the selection that was just painted.
 	if ( regionPainting ) {
 		regionPainting = false;
-		if ( event->button() == Qt::LeftButton )
+		if ( event->button() == Qt::LeftButton ) {
+			// A click rather than a stroke takes or drops the whole SECTION
+			// under the cursor -- the piece bounded by the creases around it,
+			// which is what the eye reads as one part of the weapon.  The
+			// brush mark made on press is rolled back first; it was only
+			// there so that a drag has something to show immediately.
+			QPointF	clickPos = getQMouseEventPosition( event );
+			if ( regionSeedValid && ( pressPos - clickPos ).manhattanLength() <= 3 ) {
+				scene->regionTris = regionStrokeBefore;
+				QSet< quint32 >	section = regionFlood( QSet< quint32 >( { regionSeedTri } ), false );
+				if ( regionSeedWasSelected )
+					scene->regionTris.subtract( section );
+				else
+					scene->regionTris.unite( section );
+				if ( scene->regionTris.isEmpty() )
+					scene->clearRegionSelection();
+				update();
+			}
+			regionStrokeBefore.clear();
+			regionSeedValid = false;
 			return;
+		}
 	}
 
 	auto	evtPos = getQMouseEventPosition( event );
@@ -2574,6 +2681,9 @@ bool GLView::eventFilter( QObject * o, QEvent * e )
 		nudgeAlt = false;
 		nudgeDir = 0;
 		nudgeCtrl = false;
+		// ACP: and never leave a paint stroke running because the app lost
+		// focus mid-drag -- its mouse release will go somewhere else.
+		regionPainting = false;
 		return QOpenGLWindow::eventFilter( o, e );
 	}
 

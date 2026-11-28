@@ -251,12 +251,23 @@ void Scene::updateSelectMode( QAction * action )
 		return;
 
 	selMode = SelMode( action->data().toInt() );
+	emit sceneUpdated();
+}
 
-	// ACP: leaving region select throws the selection away rather than keeping
-	// it alive invisibly, where a later build would use faces the user can no
-	// longer see.
-	if ( !isSelModeRegion() )
-		clearRegionSelection();
+// ACP: region select is a toggle laid over object mode, not a fourth
+// exclusive mode, so it can be switched off and back on again. The selection
+// itself survives: it is simply not drawn while the mode is off, and the
+// spell that builds from it refuses to run, so a hidden selection cannot be
+// used by accident.
+void Scene::setRegionSelect( bool on )
+{
+	if ( on )
+		selMode = SelMode( int( SelObject ) | int( SelRegion ) );
+	else
+		selMode = SelMode( int( selMode ) & ~int( SelRegion ) );
+
+	if ( !( selMode & ( SelObject | SelVertex ) ) )
+		selMode = SelObject;
 
 	emit sceneUpdated();
 }

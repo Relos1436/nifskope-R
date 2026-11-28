@@ -324,7 +324,8 @@ those faces only. The mesh is not split, not reordered, not touched at all.
 
 | action | what it does |
 |---|---|
-| **drag** | paint faces under the brush |
+| **click** | take the whole section under the cursor — click a painted one to drop it again |
+| **drag** | paint faces freehand under the brush |
 | **Ctrl + drag** | erase them again |
 | **Shift + drag** | orbit the camera, to paint the other side |
 | **`[`** / **`]`** | brush radius, 1 to 48 screen pixels |
@@ -418,6 +419,55 @@ defaulted, and hulls accumulate: if the collision object already has a
 That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
+
+### A click takes a section, a drag paints (ALPHA 12.1)
+
+The parts of a weapon the eye reads as separate — the collar on a haft, a
+flange, a langet — are separate on the mesh too, bounded by the creases around
+them. So **a click takes the whole section under the cursor**, flood-filled to
+those creases, and **clicking a section that is already painted drops it**. A
+**drag** is the freehand brush, for everything that is not a tidy section; a
+drag that starts on painted ground erases, by the same rule that makes a click
+a toggle.
+
+The brush also stopped grabbing faces around the one being aimed at. Pixels are
+counted per face first and the faces taken afterwards, so a face that catches
+only the very edge of the brush — a sliver one or two pixels wide, which at a
+glancing angle can belong to a section nowhere near the cursor — is left out. A
+brush of radius 4 or more needs two pixels of a face before it takes it; below
+that, one, since a brush that small is aiming at a single face anyway.
+
+**Clear Painted Selection** sits next to the build spell on the Havok page of
+the right-click menu, because the menu you reach for to build the hull is the
+obvious place to look for the way to start again. Esc still does it from the
+viewport.
+
+### Switching the mode off keeps the selection (ALPHA 12.1)
+
+Region select is a **toggle**, not a fourth exclusive mode. Click the button
+again and the mode ends, the painted faces stop being drawn, and the selection
+is still there — click it once more and the highlight comes back exactly as it
+was. Picking Select Object or Select Vertex does the same.
+
+It had to leave the exclusive action group for that: an exclusive action cannot
+be unchecked by clicking it, so the only way out was to pick a different mode,
+and ALPHA 12 then threw the selection away on the way out. It rides on object
+mode instead — turning it on checks Select Object too, so block picking and
+everything else that tests `isSelModeObject()` keeps working.
+
+Nothing can be built from a selection you cannot see: the spell requires the
+mode to be on, so a hidden selection is inert until you bring it back.
+
+### Middle-button pan (ALPHA 12.1)
+
+Also fixed here, and not strictly a region-select bug: the camera branches are
+an if/else chain that tested the **left** button first, so a left bit left set
+by a release that never arrived — which is what happens when a context menu
+opens over the viewport, and right-clicking to reach the Havok menu is exactly
+that — took middle-button panning away entirely, with nothing on screen to say
+why. The middle button is now tested first, since holding the wheel means pan
+and nothing else, and a paint stroke whose release was lost now ends at the
+next mouse move and clears the stale bit with it.
 
 ### There is no undo
 
@@ -554,7 +604,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.1 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -604,6 +654,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 10 | cylinder `Vertex B` moved from Ctrl to Alt, freeing Cut/Redo/Undo |
 | ALPHA 11 | right-click a `bhkCylinderShape` and bake it into a `bhkConvexVerticesShape` |
 | ALPHA 12 | paint a region of a mesh and build one hull from it: brush, grow to crease, grow to island |
+| ALPHA 12.1 | region select toggles off and keeps its selection; middle-button pan can no longer be starved by a stale button bit |
 
 ## Not done
 

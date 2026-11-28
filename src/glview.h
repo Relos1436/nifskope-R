@@ -272,6 +272,18 @@ private:
 	//! takes the whole connected piece; otherwise it stops at folds sharper
 	//! than Scene::regionCreaseAngle.
 	void regionGrow( bool toIsland );
+	//! Everything reachable from these faces across shared edges, the seeds
+	//! included. Does not touch the selection.
+	QSet< quint32 > regionFlood( const QSet< quint32 > & seeds, bool toIsland ) const;
+	//! The single face under the cursor, if any.
+	bool regionFaceAt( const QPointF & pos, quint32 & tri );
+	//! State of the stroke in progress: what was selected before it began,
+	//! and the face it started on, so that a click (a stroke that never
+	//! moved) can take or drop a whole section instead of a brush mark.
+	QSet< quint32 > regionStrokeBefore;
+	quint32 regionSeedTri = 0;
+	bool regionSeedValid = false;
+	bool regionSeedWasSelected = false;
 	//! The shape the region selection belongs to, or nullptr.
 	class Shape * regionTargetShape() const;
 	//! Draw the brush as the mouse cursor, so its size is visible.

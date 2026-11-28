@@ -104,7 +104,8 @@ Switch on **Collision Region** on the **Render toolbar** — beside Select Objec
 
 | action | what it does |
 |---|---|
-| **drag** | paint faces under the brush |
+| **click** | take the whole section under the cursor — click a painted one to drop it |
+| **drag** | paint faces freehand under the brush |
 | **Ctrl + drag** | erase them again |
 | **Shift + drag** | orbit the camera, to reach the other side |
 | **`[`** / **`]`** | brush radius, 1–48 screen pixels |
@@ -112,6 +113,7 @@ Switch on **Collision Region** on the **Render toolbar** — beside Select Objec
 | **Shift + `B`** | grow across the whole connected piece, creases and all |
 | **`,`** / **`.`** | crease angle, 5°–175° |
 | **Esc** | clear the selection |
+| **the button again** | leave the mode — the selection is kept, just not drawn |
 
 The brush radius is in *screen* pixels, so zooming in gives finer control, and the brush is drawn as the mouse cursor. All of these keys only do anything while region select is on.
 

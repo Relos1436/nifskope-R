@@ -174,6 +174,22 @@ void NifSkope::initActions()
 	ui->tFile->addAction( undoAction );
 	ui->tFile->addAction( redoAction );
 
+	// ACP: the same two actions again, in the menu bar row itself, so undo is
+	// where the eye already is rather than somewhere along the File toolbar.
+	// A corner widget is how Qt puts a control on that row; it sits at the
+	// right-hand end of it.
+	{
+		QToolBar *	menuBarTools = new QToolBar( this );
+		menuBarTools->setObjectName( "tMenuBarUndo" );
+		menuBarTools->setMovable( false );
+		menuBarTools->setFloatable( false );
+		menuBarTools->setIconSize( QSize( 18, 18 ) );
+		menuBarTools->setStyleSheet( "QToolBar { border: 0px; background: transparent; padding: 0px; }" );
+		menuBarTools->addAction( undoAction );
+		menuBarTools->addAction( redoAction );
+		ui->menubar->setCornerWidget( menuBarTools, Qt::TopRightCorner );
+	}
+
 	connect( undoAction, &QAction::triggered, [this]( bool ) {
 		ogl->update();
 	} );
@@ -249,7 +265,24 @@ void NifSkope::initActions()
 		return ag;
 	};
 
-	selectActions = agroup( { ui->aSelectObject, ui->aSelectVertex, ui->aSelectRegion }, true );
+	// ACP: region select is deliberately NOT in this exclusive group. An
+	// exclusive action cannot be unchecked by clicking it again, and this one
+	// has to toggle: switching it off hides the painted faces and keeps them,
+	// switching it back on shows them again.
+	selectActions = agroup( { ui->aSelectObject, ui->aSelectVertex }, true );
+
+	connect( ui->aSelectRegion, &QAction::toggled, this, [this]( bool on ) {
+		if ( on )	// region select rides on object mode, never vertex mode
+			ui->aSelectObject->setChecked( true );
+		ogl->getScene()->setRegionSelect( on );
+		ogl->update();
+	} );
+
+	// Picking a plain mode switches region select off, without disturbing the
+	// selection it is holding.
+	connect( selectActions, &QActionGroup::triggered, this, [this]( QAction * ) {
+		ui->aSelectRegion->setChecked( false );
+	} );
 	connect( selectActions, &QActionGroup::triggered, ogl->getScene(), &Scene::updateSelectMode );
 
 	showActions = agroup( { ui->aShowAxes, ui->aShowGrid, ui->aShowNodes, ui->aShowCollision,
