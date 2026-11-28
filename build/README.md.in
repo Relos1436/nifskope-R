@@ -100,7 +100,7 @@ What it does:
 
 The convex hull of a whole weapon is a slab: it bridges the guard to the blade tip and swallows the grip, and every bit of that bridge is collision in empty air. No setting fixes that, because the weapon is not convex — collision for a weapon is always *several* hulls, and the only real question is which faces go in which.
 
-Switch on **Render → Select Collision Region**, paint over the part you want, then **right-click the shape → Havok → Create Convex Shape from Selection**. The mesh is never split: the selection is editor state and the only thing written is the new shape.
+Switch on **Collision Region** on the **Render toolbar** — beside Select Object and Select Vertex, not in the Render menu — paint over the part you want, then **right-click the shape → Havok → Create Convex Shape from Selection**. The mesh is never split: the selection is editor state and the only thing written is the new shape.
 
 | action | what it does |
 |---|---|

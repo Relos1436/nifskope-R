@@ -313,7 +313,9 @@ of cylinders on one axis. A curved blade, an asymmetric axe head, a crossguard
 with swept quillons — the numbers stop describing it, and what the eye can see
 directly has to be estimated instead.
 
-**Render → Select Collision Region** turns the eye back on. Paint over part of
+The **Collision Region** button on the **Render toolbar** turns the eye back
+on. (The toolbar, not the Render menu — that is where Select Object and
+Select Vertex live, and this sits beside them.) Paint over part of
 the mesh, grow the selection to the natural boundary, then right-click the
 shape and choose **Havok → Create Convex Shape from Selection**. One hull, from
 those faces only. The mesh is not split, not reordered, not touched at all.
