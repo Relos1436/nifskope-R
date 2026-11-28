@@ -31,6 +31,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ***** END LICENCE BLOCK *****/
 
 #include "glview.h"
+#include "acplog.h"
 
 #include "message.h"
 #include "nifskope.h"
@@ -82,29 +83,8 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <cstdio>
 
-// ---------------------------------------------------------------------------
-// TEMPORARY diagnostic for the ACP nudge.  Writes one line per key event and
-// per edit to the file named by the NIFSKOPE_ACP_LOG environment variable.
-// With that variable unset -- which is every normal run -- acpLogOn() is false
-// and nothing is opened, written or formatted.  Remove once the Shift+Right
-// fault is understood.
-// ---------------------------------------------------------------------------
-static bool acpLogOn()
-{
-	static const QByteArray	path = qgetenv( "NIFSKOPE_ACP_LOG" );
-	return !path.isEmpty();
-}
-
-static void acpLog( const QString & s )
-{
-	static const QByteArray	path = qgetenv( "NIFSKOPE_ACP_LOG" );
-	if ( path.isEmpty() )
-		return;
-	if ( std::FILE * f = std::fopen( path.constData(), "a" ) ) {
-		std::fprintf( f, "%s\n", s.toLocal8Bit().constData() );
-		std::fclose( f );
-	}
-}
+// The ACP diagnostic log (NIFSKOPE_ACP_LOG) now lives in src/acplog.h, so that
+// the collision spells can write to the same file as the nudge.
 
 // NOTE: The FPS define is a frame limiter,
 //	NOT the guaranteed FPS in the viewport.

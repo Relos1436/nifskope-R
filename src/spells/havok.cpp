@@ -3,6 +3,9 @@
 #include "gl/glshape.h"
 #include "gl/gltools.h"
 #include "glview.h"
+#include "acplog.h"
+
+#include <QElapsedTimer>
 #include "nifskope.h"
 #include "spells/blocks.h"
 
@@ -158,6 +161,9 @@ public:
 			if ( !( iParent.isValid() && nif->blockInherits( iParent, "NiNode" ) ) )
 				return index;
 		}
+		QElapsedTimer	acpT;
+		acpT.start();
+
 		QVector<MeshData>	meshes;
 		{
 			Scene * scene = nullptr;
@@ -173,6 +179,9 @@ public:
 		if ( meshes.isEmpty() )
 			return index;
 		meshes.first().removeDuplicateVertices();
+		qint64	msGather = acpT.elapsed();
+		qsizetype	inVerts = meshes.constFirst().verts.size();
+		qsizetype	inTris = meshes.constFirst().indices.size() / 3;
 		if ( meshes.constFirst().verts.isEmpty() || meshes.constFirst().indices.isEmpty() )
 			return index;
 
@@ -185,6 +194,8 @@ public:
 		if ( !settingsDialog( coacd, precision, radius, simplifyMaxError, replaceShape, enableCoACD ) )
 			return index;
 
+		acpT.restart();		// the dialog was the user's time, not the tool's
+
 		if ( simplifyMaxError >= 0.00005f ) {
 			auto &	m = meshes.first();
 			QVector<unsigned int>	newIndices;
@@ -196,13 +207,17 @@ public:
 			m.indices = newIndices;
 			m.removeDuplicateVertices();
 		}
+		qint64	msSimplify = acpT.restart();
 
 		if ( enableCoACD )
 			createConvexShapes( meshes, coacd );
+		qint64	msCoacd = acpT.restart();
 
 		if ( meshes.size() > 1 )
 			nif->setState( BaseModel::Processing );
 		QModelIndex	rigidBody = index;
+		qint64	msHull = 0, msShrink = 0;
+		qsizetype	totalHullVerts = 0, totalHullNorms = 0;
 		// For each shape: make a convex hull or box shape from it
 		for ( const MeshData & m : meshes ) {
 			QModelIndex	iCVS;
@@ -241,7 +256,10 @@ public:
 				// to store final convex shape data
 				QVector<Vector4> convex_verts, convex_norms;
 
+				QElapsedTimer	acpStage;
+				acpStage.start();
 				compute_convex_hull( m.verts, hullVerts, hullNorms, precision / getHavokScale( nif ) );
+				msHull += acpStage.restart();
 
 				{
 					QVector<Vector4> tri(3);
@@ -525,6 +543,7 @@ public:
 					convex_norms = SortUnique( hullPlanes );
 					convex_verts = SortUnique( hullVerts );
 				}
+				msShrink += acpStage.elapsed();
 				cvsNormCount = convex_norms.size();
 				if ( cvsVertCount = convex_verts.size(); cvsVertCount < 4 )
 					continue;
@@ -631,6 +650,8 @@ public:
 				spRemoveBranch().castIfApplicable( nif, shape );
 			}
 
+			totalHullVerts += cvsVertCount;
+			totalHullNorms += cvsNormCount;
 			if ( cvsVertCount > 0 ) {
 				Message::append( nullptr, Spell::tr( "Create Convex Shapes" ),
 									Spell::tr( "Created hull with %1 vertices, %2 normals" )
@@ -640,6 +661,22 @@ public:
 
 		if ( meshes.size() > 1 )
 			nif->restoreState();
+
+		// Where the time actually went.  Guessing at this from the source is
+		// how you end up optimising the part that was never slow.
+		if ( acpLogOn() ) {
+			acpLog( QString( "cvs in: %1 verts %2 tris  out: %3 shapes %4 verts %5 planes"
+							 "  |  gather %6 ms  simplify %7 ms  coacd %8 ms  qhull %9 ms"
+							 "  shrink %10 ms  write %11 ms"
+							 "  |  coacd=%12 radius=%13 precision=%14 mcts=%15/%16/%17 res=%18" )
+					.arg( inVerts ).arg( inTris )
+					.arg( meshes.size() ).arg( totalHullVerts ).arg( totalHullNorms )
+					.arg( msGather ).arg( msSimplify ).arg( msCoacd ).arg( msHull )
+					.arg( msShrink ).arg( acpT.elapsed() - msHull - msShrink )
+					.arg( int( enableCoACD ) ).arg( double( radius ) ).arg( double( precision ) )
+					.arg( coacd.mctsNodes ).arg( coacd.mctsIteration ).arg( coacd.mctsMaxDepth )
+					.arg( coacd.sampleResolution ) );
+		}
 
 		return rigidBody;
 	}
