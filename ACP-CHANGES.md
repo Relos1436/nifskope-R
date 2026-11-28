@@ -324,7 +324,7 @@ those faces only. The mesh is not split, not reordered, not touched at all.
 
 | action | what it does |
 |---|---|
-| **click** | take the whole section under the cursor — click a painted one to drop it again |
+| **click** | take the faces under the brush — click painted ones to drop them |
 | **drag** | paint faces freehand under the brush |
 | **drag off the mesh** | orbit the camera, as it does with the mode off |
 | **Ctrl + drag** | erase them again |
@@ -408,6 +408,20 @@ grow keys: adjacency does not care about visibility, so B or Shift+B crosses to
 the back faces. Paint says roughly where; grow makes it solid. The spell says
 so outright when the selection does not enclose a volume.
 
+**The hull is built by `Create Convex Shapes` itself, not by a second
+generator.** The spell narrows the shape the scene is holding to the painted
+faces, runs the ordinary spell over it — its dialog, its Qhull roundoff
+setting, its CoACD decomposition, its vertex merging, its attach logic — and
+puts the shape back. So "from selection" differs from the normal path in the
+faces it is given and in nothing else, and there is no second implementation to
+keep in step. ALPHA 12 had its own smaller dialog and its own hull code; both
+are gone.
+
+The paragraph below described a `Grow` setting that belonged to that second
+generator and no longer exists. The enclosure problem it addressed is real, and
+`Create Convex Shapes` has its own answer in the Collision Radius and CoACD's
+Extrude Margin:
+
 **Grow, in the build dialog, defaults to 0.** A hull is flat between the
 vertices it was built from, so it cuts slightly inside the mesh — the same
 problem the circumscribed cylinder ring solves, and it matters more here, since
@@ -425,15 +439,18 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
-### A click takes a section, a drag paints (ALPHA 12.1)
+### A click takes what the brush covers (ALPHA 12.2)
 
-The parts of a weapon the eye reads as separate — the collar on a haft, a
-flange, a langet — are separate on the mesh too, bounded by the creases around
-them. So **a click takes the whole section under the cursor**, flood-filled to
-those creases, and **clicking a section that is already painted drops it**. A
-**drag** is the freehand brush, for everything that is not a tidy section; a
-drag that starts on painted ground erases, by the same rule that makes a click
-a toggle.
+A click takes exactly the faces under the brush and nothing else, and a click
+on painted ground erases instead. ALPHA 12.1 flood-filled to the creases around
+the face instead, which read as the tool deciding for you: faces beside the one
+being aimed at light up too, and taking them back is work. The flood is still
+there on **B**, where it is asked for rather than assumed.
+
+**The mesh shows its edges while the mode is on**, every mesh, whether or not
+anything is painted yet. A weapon with no wireframe is a flat silhouette with
+nothing to aim at; with it, the collar, the flange and the langet are visible
+as what they are, and you can see what you are about to pick.
 
 The brush also stopped grabbing faces around the one being aimed at. Pixels are
 counted per face first and the faces taken afterwards, so a face that catches
@@ -609,7 +626,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.1 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.2 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -660,6 +677,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 11 | right-click a `bhkCylinderShape` and bake it into a `bhkConvexVerticesShape` |
 | ALPHA 12 | paint a region of a mesh and build one hull from it: brush, grow to crease, grow to island |
 | ALPHA 12.1 | region select toggles off and keeps its selection; middle-button pan can no longer be starved by a stale button bit |
+| ALPHA 12.2 | a click takes only what the brush covers; the mesh shows its edges while the mode is on; the hull is built by `Create Convex Shapes` itself |
 
 ## Not done
 

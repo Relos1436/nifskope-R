@@ -392,6 +392,30 @@ void Shape::drawRegionSelection( const QSet< quint32 > & tris, FloatVector4 colo
 	glDisable( GL_CULL_FACE );
 }
 
+// ACP: the mesh's own edges, while region select is on.  Without them the
+// weapon is a flat silhouette and there is nothing to aim at; with them the
+// collar, the flange and the langet are visible as what they are.
+void Shape::drawRegionWireframe( FloatVector4 color ) const
+{
+	if ( scene->selecting || isHidden() || !scene->renderer )
+		return;
+	if ( !bindShape() )
+		return;
+
+	glDepthFunc( GL_LEQUAL );
+	glEnable( GL_DEPTH_TEST );
+	glDepthMask( GL_FALSE );
+	glDisable( GL_CULL_FACE );
+	glDisable( GL_FRAMEBUFFER_SRGB );
+	glEnable( GL_POLYGON_OFFSET_LINE );
+	glPolygonOffset( -1.0f, -2.0f );
+
+	drawWireframe( color );
+
+	glDisable( GL_POLYGON_OFFSET_LINE );
+	glDepthMask( GL_TRUE );
+}
+
 void Shape::drawWeights( int vertexSelected ) const
 {
 	auto	context = scene->renderer;

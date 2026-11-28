@@ -539,21 +539,31 @@ void Scene::drawSelection() const
 	// block is current in the Block List, because it is not tied to that
 	// selection at all -- you pick faces with the mouse and then right-click
 	// the shape to build from them.
-	if ( isSelModeRegion() && !regionOverlayDrawn && !regionTris.isEmpty()
-		 && regionShape.isValid() && nifModel ) {
-		int	b = nifModel->getBlockNumber( regionShape );
+	// Every mesh shows its edges while the mode is on, whether or not anything
+	// is painted yet: you have to be able to see where one part of the weapon
+	// ends and the next begins before you can pick one.
+	if ( isSelModeRegion() && !regionOverlayDrawn ) {
 		for ( Shape * s : shapes ) {
-			if ( s && s->id() == b ) {
-				FloatVector4	c( highlightColor );
-				c[3] = 0.5f;
-				s->drawRegionSelection( regionTris, c );
-				// Blended fill, drawn once a frame: this function is called
-				// again for the transparency pass, and a second pass over the
-				// same faces would stack the alpha.
-				regionOverlayDrawn = true;
-				break;
+			if ( s )
+				s->drawRegionWireframe( wireframeColor );
+		}
+
+		if ( !regionTris.isEmpty() && regionShape.isValid() && nifModel ) {
+			int	b = nifModel->getBlockNumber( regionShape );
+			for ( Shape * s : shapes ) {
+				if ( s && s->id() == b ) {
+					FloatVector4	c( highlightColor );
+					c[3] = 0.5f;
+					s->drawRegionSelection( regionTris, c );
+					break;
+				}
 			}
 		}
+
+		// Both are drawn once a frame: this function is called again for the
+		// transparency pass, and a second blended pass over the same faces
+		// would stack the alpha.
+		regionOverlayDrawn = true;
 	}
 
 	for ( Node * node : nodes.list() ) {

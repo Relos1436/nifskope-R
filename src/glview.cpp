@@ -2537,23 +2537,11 @@ void GLView::mouseReleaseEvent( QMouseEvent * event )
 	if ( regionPainting ) {
 		regionPainting = false;
 		if ( event->button() == Qt::LeftButton ) {
-			// A click rather than a stroke takes or drops the whole SECTION
-			// under the cursor -- the piece bounded by the creases around it,
-			// which is what the eye reads as one part of the weapon.  The
-			// brush mark made on press is rolled back first; it was only
-			// there so that a drag has something to show immediately.
-			QPointF	clickPos = getQMouseEventPosition( event );
-			if ( regionSeedValid && ( pressPos - clickPos ).manhattanLength() <= 3 ) {
-				scene->regionTris = regionStrokeBefore;
-				QSet< quint32 >	section = regionFlood( QSet< quint32 >( { regionSeedTri } ), false );
-				if ( regionSeedWasSelected )
-					scene->regionTris.subtract( section );
-				else
-					scene->regionTris.unite( section );
-				if ( scene->regionTris.isEmpty() )
-					scene->clearRegionSelection();
-				update();
-			}
+			// A click takes exactly what the brush covered and nothing more.
+			// It used to flood-fill to the creases around the face, which
+			// reads as the tool deciding for you: the faces beside the one
+			// aimed at light up as well, and taking them back is work.  The
+			// flood is on B, where it is asked for rather than assumed.
 			regionStrokeBefore.clear();
 			regionSeedValid = false;
 			return;

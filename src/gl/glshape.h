@@ -76,6 +76,9 @@ public:
 	//! hull is built from. Consecutive indices are coalesced into one draw
 	//! call, so a grown region costs a handful of calls, not one per face.
 	void drawRegionSelection( const QSet< quint32 > & tris, FloatVector4 color ) const;
+	//! ACP: this shape's edges, drawn while region select is on so the parts
+	//! of a weapon can be told apart before anything is painted.
+	void drawRegionWireframe( FloatVector4 color ) const;
 	void drawWeights( int vertexSelected ) const;
 	void drawBoundingSphere( const BoundSphere & sph, FloatVector4 color ) const;
 	void drawBoundingBox( const Vector3 & boundsCenter, const Vector3 & boundsDims, FloatVector4 color ) const;

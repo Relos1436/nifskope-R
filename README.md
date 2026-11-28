@@ -104,7 +104,7 @@ Switch on **Collision Region** on the **Render toolbar** — beside Select Objec
 
 | action | what it does |
 |---|---|
-| **click** | take the whole section under the cursor — click a painted one to drop it |
+| **click** | take the faces under the brush — click painted ones to drop them |
 | **drag** | paint faces freehand under the brush |
 | **drag off the mesh** | orbit the camera, exactly as with the mode off |
 | **Ctrl + drag** | erase them again |
