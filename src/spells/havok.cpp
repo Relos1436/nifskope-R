@@ -233,6 +233,7 @@ public:
 			nif->setState( BaseModel::Processing );
 		QModelIndex	rigidBody = index;
 		qint64	msHull = 0, msShrink = 0;
+		qint64	msAsked = 0;		// time spent waiting for the user, not working
 		qsizetype	totalHullVerts = 0, totalHullNorms = 0;
 		// For each shape: make a convex hull or box shape from it
 		for ( const MeshData & m : meshes ) {
@@ -658,8 +659,14 @@ public:
 
 				int response = QMessageBox::Yes;
 				if ( meshes.size() < 2 ) {
+					// Timed and subtracted below: a modal question sits in the
+					// middle of the write stage, and a few seconds of someone
+					// reading it would otherwise be reported as work done.
+					QElapsedTimer	acpAsk;
+					acpAsk.start();
 					response = QMessageBox::question( nullptr, questionTitle, questionBody,
 														QMessageBox::Yes, QMessageBox::No );
+					msAsked += acpAsk.elapsed();
 				}
 				if ( response == QMessageBox::Yes ) {
 					QModelIndex iListShape = shape;
@@ -712,7 +719,7 @@ public:
 					.arg( inVerts ).arg( inTris )
 					.arg( meshes.size() ).arg( totalHullVerts ).arg( totalHullNorms )
 					.arg( msGather ).arg( msSimplify ).arg( msCoacd ).arg( msHull )
-					.arg( msShrink ).arg( acpT.elapsed() - msHull - msShrink )
+					.arg( msShrink ).arg( acpT.elapsed() - msHull - msShrink - msAsked )
 					.arg( enableCoACD ? "on" : "off" ).arg( double( radius ) )
 					.arg( double( precision ) ).arg( coacd.maxConvexHull )
 					.arg( double( coacd.threshold ) )
