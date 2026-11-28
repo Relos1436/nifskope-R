@@ -195,6 +195,16 @@ public:
 	// that reorders a shape's triangles invalidates the selection -- Escape
 	// clears it, and building from a stale one is guarded in the spell.
 	QPersistentModelIndex regionShape;
+	//! Block number of the shape the faces belong to. This, not the index
+	//! above, is the identity of the selection: a QPersistentModelIndex is
+	//! only as durable as the model's own row bookkeeping, and the selection
+	//! has to outlive writing a hull into the file it was painted on. The
+	//! index is kept alongside it purely to follow renumbering, and whenever
+	//! it is valid it refreshes this number.
+	int regionShapeBlock = -1;
+	//! The model the faces were painted on, so that loading another file
+	//! drops them rather than pointing them at whatever block has that number.
+	const NifModel * regionNif = nullptr;
 	QSet<quint32> regionTris;
 	//! Brush radius in screen pixels. Pixels, not model units, so zooming in
 	//! gives finer control for free.

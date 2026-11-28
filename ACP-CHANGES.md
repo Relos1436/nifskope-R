@@ -446,6 +446,18 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
+### One question, not two (ALPHA 12.5)
+
+Upstream asks, after building a hull onto a weapon that already has
+collision, whether to combine into a list shape or replace what is there.
+That question can only ever appear with **Replace Existing Collision
+Shapes** unchecked -- ticking it removes the old shape before the question
+is reached, leaving nothing to ask about -- so it was asking again, in the
+opposite direction, something the dialog had already been told, and its
+`No` contradicted the box the user had just deliberately left clear. The
+checkbox decides on its own now: clear keeps what is there and adds to it,
+ticked replaces it. The question is gone.
+
 ### The selection survives the build (ALPHA 12.4)
 
 Building a hull used to clear the faces it was built from. It no longer
@@ -700,7 +712,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.4 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.5 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -754,6 +766,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.2 | a click takes only what the brush covers; the mesh shows its edges while the mode is on; the hull is built by `Create Convex Shapes` itself |
 | ALPHA 12.3 | fixed two heap-corrupting crashes in hull generation: a `Shape` written after the scene freed it, and a NaN hull vertex that left the vertex merge indexing out of bounds. Stage timings print to the Messages window |
 | ALPHA 12.4 | a painted selection survives the hull built from it, and the scene rebuild that follows; it clears only on request |
+| ALPHA 12.5 | the selection is identified by block number rather than a persistent model index, so it really does survive the build; the redundant "combine or replace?" question is gone |
 
 ## Not done
 

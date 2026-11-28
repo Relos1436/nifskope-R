@@ -1052,10 +1052,10 @@ QModelIndex GLView::indexAt( const QPointF & pos, bool shiftModifier )
 
 Shape * GLView::regionTargetShape() const
 {
-	if ( !( model && scene->regionShape.isValid() ) )
+	if ( !model || scene->regionShapeBlock < 0 )
 		return nullptr;
 
-	int	b = model->getBlockNumber( scene->regionShape );
+	int	b = scene->regionShapeBlock;
 	for ( Shape * s : scene->shapes ) {
 		if ( s && s->id() == b )
 			return s;
@@ -1131,7 +1131,7 @@ void GLView::regionBrush( const QPointF & pos1, const QPointF & pos2, bool erase
 	int	steps = 1 + int( dist / std::max( 1.0, double( radius ) * 0.5 ) );
 	steps = std::min( steps, 64 );
 
-	int	targetBlock = ( scene->regionShape.isValid() ? model->getBlockNumber( scene->regionShape ) : -1 );
+	int	targetBlock = scene->regionShapeBlock;
 	Shape *	target = regionTargetShape();
 	bool	changed = false;
 
@@ -1167,6 +1167,8 @@ void GLView::regionBrush( const QPointF & pos1, const QPointF & pos2, bool erase
 					if ( !iShape.isValid() )
 						continue;
 					scene->regionShape = iShape;
+					scene->regionShapeBlock = blockNum;
+					scene->regionNif = model;
 					targetBlock = blockNum;
 					target = regionTargetShape();
 					if ( !target ) {
@@ -1597,6 +1599,14 @@ void GLView::setNif( NifModel * nif )
 		connect( model, &NifModel::dataChanged, this, &GLView::dataChanged );
 		connect( model, &NifModel::linksChanged, this, &GLView::modelLinked );
 		connect( model, &NifModel::modelReset, this, &GLView::modelChanged );
+		// ACP: a model reset is the one unambiguous "this is not the file you
+		// painted on any more" -- loading another nif, or an operation drastic
+		// enough to rebuild the model from scratch.  Ordinary edits, spells
+		// included, do not emit it, which is what lets a painted selection
+		// outlive the hull built from it.
+		connect( model, &NifModel::modelReset, this, [this]() {
+			scene->clearRegionSelection();
+		} );
 		connect( model, &NifModel::destroyed, this, &GLView::modelDestroyed );
 		Dist = ( model->getBSVersion() < 170 ? 1228.8f : 19.2f );
 	}
@@ -2482,8 +2492,7 @@ void GLView::mousePressEvent( QMouseEvent * event )
 	     && !( event->modifiers() & ( Qt::ShiftModifier | Qt::AltModifier ) ) ) {
 		int	hitBlock = -1;
 		bool	onMesh = regionFaceAt( lastPos, regionSeedTri, hitBlock );
-		int	targetBlock = ( model && scene->regionShape.isValid()
-		                     ? model->getBlockNumber( scene->regionShape ) : -1 );
+		int	targetBlock = scene->regionShapeBlock;
 
 		// Press on empty space and the left button is the camera's, exactly as
 		// it is with region select switched off -- the mode should cost you

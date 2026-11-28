@@ -273,27 +273,39 @@ void Scene::setRegionSelect( bool on )
 //! case there is a hull built from the wrong faces, never a read past the end.
 void Scene::validateRegionSelection()
 {
-	if ( regionTris.isEmpty() )
+	if ( regionTris.isEmpty() || regionShapeBlock < 0 )
 		return;
-	if ( !( nifModel && regionShape.isValid() ) ) {
+
+	// A different file is the one thing that certainly invalidates a block
+	// number.
+	if ( nifModel && regionNif && nifModel != regionNif ) {
 		clearRegionSelection();
 		return;
 	}
+	// Follow a renumbering while there is still an index to follow it with.
+	if ( nifModel && regionShape.isValid() ) {
+		int	b = nifModel->getBlockNumber( regionShape );
+		if ( b >= 0 )
+			regionShapeBlock = b;
+	}
 
-	int	b = nifModel->getBlockNumber( regionShape );
 	for ( Shape * s : shapes ) {
-		if ( s && s->id() == b ) {
+		if ( s && s->id() == regionShapeBlock ) {
 			if ( s->triangles.size() != regionTriCount )
 				clearRegionSelection();
 			return;
 		}
 	}
-	clearRegionSelection();		// the shape it was painted on is no longer here
+	// The shape is not in the scene at this instant.  That is not evidence
+	// that the selection is stale -- this runs during rebuilds -- and a
+	// selection is only ever thrown away on evidence.
 }
 
 void Scene::clearRegionSelection()
 {
 	regionShape = QPersistentModelIndex();
+	regionShapeBlock = -1;
+	regionNif = nullptr;
 	regionTris.clear();
 	regionTriCount = 0;
 }
@@ -572,10 +584,9 @@ void Scene::drawSelection() const
 				s->drawRegionWireframe( wireframeColor );
 		}
 
-		if ( !regionTris.isEmpty() && regionShape.isValid() && nifModel ) {
-			int	b = nifModel->getBlockNumber( regionShape );
+		if ( !regionTris.isEmpty() && regionShapeBlock >= 0 ) {
 			for ( Shape * s : shapes ) {
-				if ( s && s->id() == b ) {
+				if ( s && s->id() == regionShapeBlock ) {
 					FloatVector4	c( highlightColor );
 					c[3] = 0.5f;
 					s->drawRegionSelection( regionTris, c );

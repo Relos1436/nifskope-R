@@ -233,7 +233,6 @@ public:
 			nif->setState( BaseModel::Processing );
 		QModelIndex	rigidBody = index;
 		qint64	msHull = 0, msShrink = 0;
-		qint64	msAsked = 0;		// time spent waiting for the user, not working
 		qsizetype	totalHullVerts = 0, totalHullNorms = 0;
 		// For each shape: make a convex hull or box shape from it
 		for ( const MeshData & m : meshes ) {
@@ -646,29 +645,23 @@ public:
 			if ( shape.isValid() ) {
 				shapeLinks = { nif->getBlockNumber( shape ) };
 
-				QString questionTitle = tr( "Create List Shape" );
-				QString questionBody = tr( "This collision object already has a shape. Combine into a list shape? 'No' will replace the shape." );
-
+				// ACP: upstream asked here whether to combine into a list
+				// shape or replace what is there.  That question could only
+				// ever appear with Replace Existing Collision Shapes
+				// UNchecked -- checking it removes the old shape a few lines
+				// above, leaving nothing to ask about -- so it was asking
+				// again, in the opposite direction, something the dialog had
+				// already been told, and its "No" contradicted the box the
+				// user had just left clear.  The checkbox decides on its own
+				// now: unchecked keeps what is there and adds to it, checked
+				// replaces it.
 				bool isListShape = false;
 				if ( nif->blockInherits( shape, "bhkListShape" ) ) {
 					isListShape = true;
-					questionTitle = tr( "Add to List Shape" );
-					questionBody = tr( "This collision object already has a list shape. Add to list shape? 'No' will replace the list shape." );
 					shapeLinks = nif->getLinkArray( shape, "Sub Shapes" );
 				}
 
-				int response = QMessageBox::Yes;
-				if ( meshes.size() < 2 ) {
-					// Timed and subtracted below: a modal question sits in the
-					// middle of the write stage, and a few seconds of someone
-					// reading it would otherwise be reported as work done.
-					QElapsedTimer	acpAsk;
-					acpAsk.start();
-					response = QMessageBox::question( nullptr, questionTitle, questionBody,
-														QMessageBox::Yes, QMessageBox::No );
-					msAsked += acpAsk.elapsed();
-				}
-				if ( response == QMessageBox::Yes ) {
+				{
 					QModelIndex iListShape = shape;
 					if ( !isListShape ) {
 						iListShape = nif->insertNiBlock( "bhkListShape" );
@@ -719,7 +712,7 @@ public:
 					.arg( inVerts ).arg( inTris )
 					.arg( meshes.size() ).arg( totalHullVerts ).arg( totalHullNorms )
 					.arg( msGather ).arg( msSimplify ).arg( msCoacd ).arg( msHull )
-					.arg( msShrink ).arg( acpT.elapsed() - msHull - msShrink - msAsked )
+					.arg( msShrink ).arg( acpT.elapsed() - msHull - msShrink )
 					.arg( enableCoACD ? "on" : "off" ).arg( double( radius ) )
 					.arg( double( precision ) ).arg( coacd.maxConvexHull )
 					.arg( double( coacd.threshold ) )
@@ -1344,10 +1337,10 @@ public:
 	{
 		if ( !( nif && scene && scene->isSelModeRegion() ) )
 			return nullptr;
-		if ( scene->regionTris.isEmpty() || !scene->regionShape.isValid() )
+		if ( scene->regionTris.isEmpty() || scene->regionShapeBlock < 0 )
 			return nullptr;
 
-		int	b = nif->getBlockNumber( scene->regionShape );
+		int	b = scene->regionShapeBlock;
 		for ( Shape * s : scene->shapes ) {
 			if ( s && s->id() == b && !( s->verts.isEmpty() || s->triangles.isEmpty() ) )
 				return s;
@@ -1372,7 +1365,7 @@ public:
 		int	b = nif->getBlockNumber( iBlock );
 		if ( b < 0 )
 			return false;
-		int	shapeBlock = nif->getBlockNumber( scene->regionShape );
+		int	shapeBlock = scene->regionShapeBlock;
 		return ( b == shapeBlock || b == nif->getParent( shapeBlock ) );
 	}
 
@@ -1468,14 +1461,14 @@ public:
 			return false;
 
 		Scene *	scene = spCVSFromRegion::getScene( nif );
-		if ( !( scene && scene->isSelModeRegion() && scene->regionShape.isValid()
+		if ( !( scene && scene->isSelModeRegion() && scene->regionShapeBlock >= 0
 				&& !scene->regionTris.isEmpty() ) )
 			return false;
 
 		int	b = nif->getBlockNumber( nif->getBlockIndex( index ) );
 		if ( b < 0 )
 			return false;
-		int	shapeBlock = nif->getBlockNumber( scene->regionShape );
+		int	shapeBlock = scene->regionShapeBlock;
 		return ( b == shapeBlock || b == nif->getParent( shapeBlock ) );
 	}
 
