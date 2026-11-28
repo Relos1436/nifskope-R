@@ -36,6 +36,13 @@ inline bool acpLogOn()
 	return !path.isEmpty();
 }
 
+//! Where the log is being written, for saying so on screen. Empty when off.
+inline QString acpLogPath()
+{
+	static const QByteArray	path = qgetenv( "NIFSKOPE_ACP_LOG" );
+	return QString::fromLocal8Bit( path );
+}
+
 inline void acpLog( const QString & s )
 {
 	static const QByteArray	path = qgetenv( "NIFSKOPE_ACP_LOG" );

@@ -662,20 +662,32 @@ public:
 		if ( meshes.size() > 1 )
 			nif->restoreState();
 
-		// Where the time actually went.  Guessing at this from the source is
-		// how you end up optimising the part that was never slow.
-		if ( acpLogOn() ) {
-			acpLog( QString( "cvs in: %1 verts %2 tris  out: %3 shapes %4 verts %5 planes"
-							 "  |  gather %6 ms  simplify %7 ms  coacd %8 ms  qhull %9 ms"
-							 "  shrink %10 ms  write %11 ms"
-							 "  |  coacd=%12 radius=%13 precision=%14 mcts=%15/%16/%17 res=%18" )
+		// Where the time actually went, and how many shapes came back.  This
+		// goes to the Messages window whether or not a log file is on: a
+		// diagnostic you have to know an environment variable to see is a
+		// diagnostic nobody sees, which is exactly what happened the first
+		// time this was asked for.
+		{
+			QString	summary =
+				QString( "in: %1 verts %2 tris  ->  out: %3 shape(s), %4 hull verts, %5 planes"
+						 "  |  gather %6 ms, simplify %7 ms, CoACD %8 ms, qhull %9 ms,"
+						 " shrink %10 ms, write %11 ms"
+						 "  |  CoACD %12, radius %13, precision %14, max hulls %15,"
+						 " threshold %16, MCTS %17/%18/%19, sample res %20" )
 					.arg( inVerts ).arg( inTris )
 					.arg( meshes.size() ).arg( totalHullVerts ).arg( totalHullNorms )
 					.arg( msGather ).arg( msSimplify ).arg( msCoacd ).arg( msHull )
 					.arg( msShrink ).arg( acpT.elapsed() - msHull - msShrink )
-					.arg( int( enableCoACD ) ).arg( double( radius ) ).arg( double( precision ) )
+					.arg( enableCoACD ? "on" : "off" ).arg( double( radius ) )
+					.arg( double( precision ) ).arg( coacd.maxConvexHull )
+					.arg( double( coacd.threshold ) )
 					.arg( coacd.mctsNodes ).arg( coacd.mctsIteration ).arg( coacd.mctsMaxDepth )
-					.arg( coacd.sampleResolution ) );
+					.arg( coacd.sampleResolution );
+
+			Message::append( nullptr, Spell::tr( "Create Convex Shapes" ), summary,
+								QMessageBox::Information );
+			if ( acpLogOn() )
+				acpLog( summary );
 		}
 
 		return rigidBody;

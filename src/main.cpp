@@ -32,6 +32,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "nifskope.h"
 #include "version.h"
+#include "acplog.h"
 #include "data/nifvalue.h"
 #include "model/nifmodel.h"
 #include "model/kfmmodel.h"
@@ -86,6 +87,16 @@ QCoreApplication * createApplication( int &argc, char *argv[] )
 
 //! The main program
 #ifndef NIFSKOPE_TESTS
+// ACP: say in the title bar when the diagnostic log is on.  Logging that can
+// only be confirmed by going and looking for the file is logging that gets
+// reported as "it did not log".
+static QString acpLogSuffix()
+{
+	if ( !acpLogOn() )
+		return QString();
+	return QString( " [LOG -> " ) + acpLogPath() + "]";
+}
+
 int main( int argc, char * argv[] )
 {
 	QScopedPointer<QCoreApplication> app( createApplication( argc, argv ) );
@@ -96,9 +107,9 @@ int main( int argc, char * argv[] )
 		a->setApplicationName( "NifSkope " + NifSkopeVersion::rawToMajMin( NIFSKOPE_VERSION ) );
 		a->setApplicationVersion( NIFSKOPE_VERSION );
 #ifdef NIFSKOPE_REVISION
-		a->setApplicationDisplayName( "NifSkope R " + NifSkopeVersion::rawToDisplay( NIFSKOPE_VERSION, true ) + " (build " + NIFSKOPE_REVISION + ", " + __DATE__ + ") [ACP ALPHA 12.2 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]" );
+		a->setApplicationDisplayName( "NifSkope R " + NifSkopeVersion::rawToDisplay( NIFSKOPE_VERSION, true ) + " (build " + NIFSKOPE_REVISION + ", " + __DATE__ + ") [ACP ALPHA 12.2 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]" + acpLogSuffix() );
 #else
-		a->setApplicationDisplayName( "NifSkope R " + NifSkopeVersion::rawToDisplay( NIFSKOPE_VERSION, true ) + " (" + __DATE__ + ") [ACP ALPHA 12.2 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]" );
+		a->setApplicationDisplayName( "NifSkope R " + NifSkopeVersion::rawToDisplay( NIFSKOPE_VERSION, true ) + " (" + __DATE__ + ") [ACP ALPHA 12.2 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]" + acpLogSuffix() );
 #endif
 
 		// Must set current directory or this causes issues with several features
