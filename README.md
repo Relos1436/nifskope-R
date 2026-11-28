@@ -106,8 +106,9 @@ Switch on **Collision Region** on the **Render toolbar** — beside Select Objec
 |---|---|
 | **click** | take the whole section under the cursor — click a painted one to drop it |
 | **drag** | paint faces freehand under the brush |
+| **drag off the mesh** | orbit the camera, exactly as with the mode off |
 | **Ctrl + drag** | erase them again |
-| **Shift + drag** | orbit the camera, to reach the other side |
+| **Shift + drag** | orbit from anywhere, including over the mesh |
 | **`[`** / **`]`** | brush radius, 1–48 screen pixels |
 | **`B`** | grow the selection to the nearest crease |
 | **Shift + `B`** | grow across the whole connected piece, creases and all |

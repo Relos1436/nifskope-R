@@ -326,8 +326,9 @@ those faces only. The mesh is not split, not reordered, not touched at all.
 |---|---|
 | **click** | take the whole section under the cursor — click a painted one to drop it again |
 | **drag** | paint faces freehand under the brush |
+| **drag off the mesh** | orbit the camera, as it does with the mode off |
 | **Ctrl + drag** | erase them again |
-| **Shift + drag** | orbit the camera, to paint the other side |
+| **Shift + drag** | orbit the camera from anywhere, including over the mesh |
 | **`[`** / **`]`** | brush radius, 1 to 48 screen pixels |
 | **`B`** | grow the selection to the nearest crease |
 | **Shift + `B`** | grow it across the whole connected piece, creases and all |
@@ -392,10 +393,14 @@ its mode value keeps the `SelObject` bit, so block picking and everything else
 that tests `isSelModeObject()` carries on working. You still need to right-click
 the shape to build the hull.
 
-**Left-drag paints, so Shift-drag orbits.** In region mode Shift+left-drag is
-taken from the light rotation and given to the camera, because painting the far
-side of a blade means turning the model around, and left-drag is no longer free
-to do it.
+**Left-drag paints over the mesh, and moves the camera off it.** A press that
+lands on empty space, or on a mesh other than the one the selection belongs to,
+does what it does with the mode switched off: it orbits. The mode costs you the
+left button only while the pointer is actually over the shape you are painting.
+Shift+left-drag orbits from anywhere, including over the mesh, and is taken
+from the light rotation for the duration — painting the far side of a blade
+means turning the model around, and there has to be a way to do it without
+first aiming at the background.
 
 **Painting one side gives a sliver, by design.** A brush paints what you can
 see, so a hull built from one side of a blade is a flat sheet. The fix is the

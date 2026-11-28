@@ -1386,10 +1386,11 @@ QSet< quint32 > GLView::regionFlood( const QSet< quint32 > & seeds, bool toIslan
 	return sel;
 }
 
-// The one face under the cursor, as a single-pixel pick.  Used to decide what
-// a click means: a click on a face that is already painted drops its whole
-// section, a click on a bare face takes one.
-bool GLView::regionFaceAt( const QPointF & pos, quint32 & tri )
+// The one face under the cursor, as a single-pixel pick, and the block it
+// belongs to.  Used to decide what a press means: on the mesh it paints, off
+// the mesh the left button is the camera's as usual, and a click on a face
+// that is already painted drops its whole section.
+bool GLView::regionFaceAt( const QPointF & pos, quint32 & tri, int & blockNum )
 {
 	if ( !( model && scene->isSelModeRegion() && isValid() && isVisible() && scene->renderer ) )
 		return false;
@@ -1412,13 +1413,9 @@ bool GLView::regionFaceAt( const QPointF & pos, quint32 & tri )
 	double	p = devicePixelRatioF();
 	int	id = decodeSelectionPixel( img, int( pos.x() * p + 0.5 ), int( pos.y() * p + 0.5 ) );
 	if ( id < 0 )
-		return false;
+		return false;		// background: nothing was hit
 
-	int	blockNum = id & 0x7FFF;
-	Shape *	target = regionTargetShape();
-	if ( target && blockNum != model->getBlockNumber( scene->regionShape ) )
-		return false;		// a different shape: the selection belongs to one
-
+	blockNum = id & 0x7FFF;
 	tri = quint32( (unsigned int) id >> 15 );
 	return true;
 }
@@ -2503,15 +2500,31 @@ void GLView::mousePressEvent( QMouseEvent * event )
 	// model can still be turned around to paint the other side.
 	if ( scene->isSelModeRegion() && event->button() == Qt::LeftButton
 	     && !( event->modifiers() & ( Qt::ShiftModifier | Qt::AltModifier ) ) ) {
-		regionPainting = true;
-		// What a stroke does is decided by the face it starts on: starting on
-		// painted ground erases, starting on bare ground paints, so clicking
-		// a painted section is how you drop it.  Ctrl erases either way.
-		regionStrokeBefore = scene->regionTris;
-		regionSeedValid = regionFaceAt( lastPos, regionSeedTri );
-		regionSeedWasSelected = ( regionSeedValid && scene->regionTris.contains( regionSeedTri ) );
-		regionErasing = ( regionSeedWasSelected || bool( event->modifiers() & Qt::ControlModifier ) );
-		regionBrush( lastPos, lastPos, regionErasing );
+		int	hitBlock = -1;
+		bool	onMesh = regionFaceAt( lastPos, regionSeedTri, hitBlock );
+		int	targetBlock = ( model && scene->regionShape.isValid()
+		                     ? model->getBlockNumber( scene->regionShape ) : -1 );
+
+		// Press on empty space and the left button is the camera's, exactly as
+		// it is with region select switched off -- the mode should cost you
+		// the ability to turn the model around only while you are actually
+		// over it.  A press on a DIFFERENT mesh than the one the selection
+		// belongs to counts as empty space too: a hull comes from one shape,
+		// so there is nothing for a stroke there to do.  Esc first to move to
+		// another mesh.
+		regionSeedValid = ( onMesh && ( targetBlock < 0 || hitBlock == targetBlock ) );
+
+		if ( regionSeedValid ) {
+			regionPainting = true;
+			// What a stroke does is decided by the face it starts on:
+			// starting on painted ground erases, starting on bare ground
+			// paints, so clicking a painted section is how you drop it.
+			// Ctrl erases either way.
+			regionStrokeBefore = scene->regionTris;
+			regionSeedWasSelected = scene->regionTris.contains( regionSeedTri );
+			regionErasing = ( regionSeedWasSelected || bool( event->modifiers() & Qt::ControlModifier ) );
+			regionBrush( lastPos, lastPos, regionErasing );
+		}
 	}
 }
 

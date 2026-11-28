@@ -275,8 +275,8 @@ private:
 	//! Everything reachable from these faces across shared edges, the seeds
 	//! included. Does not touch the selection.
 	QSet< quint32 > regionFlood( const QSet< quint32 > & seeds, bool toIsland ) const;
-	//! The single face under the cursor, if any.
-	bool regionFaceAt( const QPointF & pos, quint32 & tri );
+	//! The single face under the cursor, if any, and the block it belongs to.
+	bool regionFaceAt( const QPointF & pos, quint32 & tri, int & blockNum );
 	//! State of the stroke in progress: what was selected before it began,
 	//! and the face it started on, so that a click (a stroke that never
 	//! moved) can take or drop a whole section instead of a brush mark.
