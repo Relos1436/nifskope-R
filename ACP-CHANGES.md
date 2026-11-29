@@ -966,7 +966,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 13.1 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 13.1 - collision: Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them; right-click a cylinder to bake it into a convex hull; nudge R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B)]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
