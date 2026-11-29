@@ -68,11 +68,19 @@ public:
 		if ( !nif->blockInherits( index, { "BSGeometry", "BSTriShape", "NiNode", "NiTriBasedGeom" } ) )
 			return false;
 		Scene * scene = nullptr;
+		// ACP: hidden while a region is being painted.  In that mode the
+		// whole-mesh hull is never the thing being asked for, and the two
+		// entries sit next to each other with nearly the same name -- picking
+		// the wrong one swallows the weapon in one slab and loses the
+		// selection.  Create Convex Shape from Selection runs this spell
+		// directly rather than through the menu, so hiding it costs nothing.
 		if ( NifSkope * w = dynamic_cast< NifSkope * >( const_cast< NifModel * >( nif )->getWindow() ); w ) {
 			if ( GLView * ogl = w->getGLView(); ogl )
 				scene = ogl->getScene();
 		}
 		if ( !scene || !scene->renderer )
+			return false;
+		if ( scene->isSelModeRegion() )
 			return false;
 		QModelIndex iBlock = nif->getBlockIndex( index );
 		if ( auto node = scene->getNode( nif, iBlock ); node )

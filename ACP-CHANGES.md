@@ -446,6 +446,31 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
+### Why the selection kept clearing anyway (ALPHA 12.7)
+
+Two attempts at making a painted selection outlive the hull built from it
+both failed, and both failed for a reason neither of them was about. The
+validator added in ALPHA 12.4 drops the selection when the shape's
+triangle count no longer matches the count recorded while painting. It is
+called at the end of `Scene::make` -- and a shape rebuilt by `make` has no
+geometry yet. `Shape::transform()` is what calls `updateData()`, and
+`paintGL` calls `scene->transform(...)` *after* `scene->make(...)`, so at
+the moment of validation every freshly rebuilt shape has zero triangles.
+Zero is not the painted count, so the selection was thrown away on every
+rebuild, which is to say after every build.
+
+An empty triangle list now means "not loaded yet", not "changed": the
+selection is dropped only when the shape has geometry and that geometry
+has a different triangle count. It is the same rule as the one about a
+shape being absent from the scene -- a selection is only ever discarded on
+evidence, and an object that has not loaded yet is not evidence.
+
+`Create Convex Shapes` is also hidden from the Havok menu while region
+select is on. The two entries sit next to each other with nearly the same
+name, and picking the whole-mesh one swallows the weapon in a single slab
+and loses the selection. `Create Convex Shape from Selection` calls that
+spell directly rather than through the menu, so hiding it costs nothing.
+
 ### Existing collision shows through, in blue (ALPHA 12.6)
 
 While region select is on, every collision shape on the weapon is drawn in
@@ -769,7 +794,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.6 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.7 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -825,6 +850,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.4 | a painted selection survives the hull built from it, and the scene rebuild that follows; it clears only on request |
 | ALPHA 12.5 | the selection is identified by block number rather than a persistent model index, so it really does survive the build; the redundant "combine or replace?" question is gone |
 | ALPHA 12.6 | existing collision is drawn light blue and translucent while region select is on, whether or not Show Collision is enabled |
+| ALPHA 12.7 | the selection finally does survive the build: a shape that has not loaded its geometry yet no longer counts as a changed shape. `Create Convex Shapes` is hidden while region select is on |
 
 ## Not done
 

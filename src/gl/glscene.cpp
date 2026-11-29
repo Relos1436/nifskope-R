@@ -291,7 +291,14 @@ void Scene::validateRegionSelection()
 
 	for ( Shape * s : shapes ) {
 		if ( s && s->id() == regionShapeBlock ) {
-			if ( s->triangles.size() != regionTriCount )
+			// A shape with no triangles has not loaded its geometry yet, not
+			// lost it.  Shape::transform() is what calls updateData(), and
+			// paintGL calls that AFTER Scene::make() -- so a shape rebuilt a
+			// moment ago is empty, and comparing that emptiness with the
+			// painted count would throw away the selection on every rebuild.
+			// That is exactly what happened to the first two attempts at
+			// making a selection outlive the hull built from it.
+			if ( !s->triangles.isEmpty() && s->triangles.size() != regionTriCount )
 				clearRegionSelection();
 			return;
 		}
