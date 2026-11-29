@@ -31,7 +31,7 @@ std::vector< CoACD::Mesh > CoACD::processMesh( const Mesh & m )
 		fnFreeMeshArray	freeMeshArray = fnFreeMeshArray( coacdLib.resolve( "CoACD_freeMeshArray" ) );
 		if ( coacdRun && freeMeshArray ) {
 			if ( setLogLevel )
-				setLogLevel( "error" );
+				setLogLevel( verboseLog ? "info" : "error" );
 			MeshDataC	tmp;
 			tmp.vertices = const_cast< double * >( &( m.vertices.front()[0] ) );
 			tmp.numVerts = std::uint64_t( m.vertices.size() );

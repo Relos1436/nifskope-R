@@ -446,6 +446,52 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
+### CoACD runs on its own thread, and says where it is (ALPHA 13.0)
+
+A decomposition takes tens of seconds -- 46 of them in the reading that
+prompted this -- and until now the window simply froze for all of it, with
+no elapsed time, no stage and no way out. It runs on a worker thread now,
+behind a modal progress dialog that names the stage it is in, counts the
+seconds, and offers Cancel. Cancel leaves the file untouched.
+
+**Cancel cannot actually stop CoACD.** The library exports exactly three
+functions -- `CoACD_run`, `CoACD_setLogLevel`, `CoACD_freeMeshArray` --
+with no cancel token and no callback, and killing a thread mid-call is not
+safe. So Cancel stops *waiting*: the job is abandoned, its thread runs to
+its own end on a shared state that outlives the spell, and the result is
+discarded. The dialog says so rather than implying an abort it cannot
+perform.
+
+**The stage names are real, not a guess.** CoACD narrates itself at log
+level `info`: `- Preprocess` when preprocessing is on, `- Decomposition
+(MCTS)`, `- Merge Convex Hulls`, `- Simplify Convex Hulls`, a percentage
+within each, and the size of the queue of parts still to decompose. That
+log was being thrown away -- the wrapper set the level to `error`.
+
+Reading it took some finding. The library logs through spdlog's wincolor
+sink, which caches the console HANDLE when the sink is constructed:
+redirecting the CRT's stdout does nothing to it, and measured, breaks it
+outright. So the standard output HANDLE is replaced with a pipe **before
+the library is first loaded**, and left that way for the life of the
+process. A drained pipe is not optional -- a full one blocks its writer,
+and the writer is CoACD.
+
+**It also recovers CoACD's warnings**, which went the same way as the
+rest of the log. The one that matters here is
+
+```
+No more convex hulls to merge, cannot reach the given convex hull limits
+```
+
+which is CoACD saying, in its own words, why there are more hulls than
+Max Convex Hull asked for. Warnings now reach the Messages window and
+`acp-log.txt`.
+
+One measurement worth recording from the capture: of a 14.7 second run,
+`- Merge Convex Hulls` accounted for 11.4 seconds and the MCTS
+decomposition for 3.3. Merging, which only happens because Max Convex
+Hull is positive, is the expensive stage.
+
 ### The log writes itself now (ALPHA 12.9)
 
 `acp-log.txt`, beside the executable, one timestamped line per convex
@@ -878,7 +924,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.9 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 13.0 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -937,6 +983,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.7 | the selection finally does survive the build: a shape that has not loaded its geometry yet no longer counts as a changed shape. `Create Convex Shapes` is hidden while region select is on |
 | ALPHA 12.8 | the timing line reports Preprocess Mode and Resolution |
 | ALPHA 12.9 | the timings write themselves to `acp-log.txt` beside the executable, timestamped, with nothing to switch on |
+| ALPHA 13.0 | CoACD runs on a worker thread behind a progress dialog that names its stage and can be cancelled; its warnings are no longer discarded |
 
 ## Not done
 

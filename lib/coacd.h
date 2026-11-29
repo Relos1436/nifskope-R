@@ -26,6 +26,10 @@ public:
 	float	extrudeMargin = 0.0f;
 	int		apxMode = 0;			// 0 = ch, 1 = box
 	int		seed = 0;
+	//! ACP: log at "info" rather than "error", so the caller can read the
+	//! stage names, the progress percentages and the warnings. Only worth
+	//! setting when something is capturing the library's stdout.
+	bool	verboseLog = false;
 
 	struct Mesh {
 		std::vector< std::array< double, 3 > >	vertices;

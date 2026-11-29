@@ -22,13 +22,159 @@
 #include <QLabel>
 #include <QMap>
 #include <QMessageBox>
+#include <QCoreApplication>
+#include <QLibrary>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
 #include <QSpinBox>
+#include <QThread>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#ifdef Q_OS_WIN32
+// Declared by hand rather than including windows.h, which drags several
+// hundred macros into a file full of Qt and would rename things in it.
+extern "C" {
+	__declspec( dllimport ) int __stdcall CreatePipe( void **, void **, void *, unsigned long );
+	__declspec( dllimport ) int __stdcall SetStdHandle( unsigned long, void * );
+	__declspec( dllimport ) int __stdcall ReadFile( void *, void *, unsigned long, unsigned long *, void * );
+}
+#endif
+
+//! ACP: CoACD's progress, read out of its log.
+//!
+//! The library is a DLL with three entry points -- run, free, set log level --
+//! and no progress callback, no cancel and no way to ask how far along it is.
+//! What it does have is a logger, and at "info" it narrates itself: the stage
+//! it is in (`- Decomposition (MCTS)`, `- Merge Convex Hulls`, `- Preprocess`
+//! when preprocessing is on), a percentage within the stage, the size of the
+//! queue of parts still to decompose, and warnings -- including the one that
+//! says it could not reach the convex hull limit it was given, which until now
+//! was thrown away with the rest of the log.
+//!
+//! It writes that through spdlog's wincolor sink, which caches the console
+//! HANDLE when the sink is constructed. Redirecting the CRT's stdout does
+//! nothing to it -- measured, it breaks it -- so the standard output HANDLE is
+//! replaced with a pipe BEFORE the library is first loaded, and left that way
+//! for the life of the process. Nothing else in a GUI build writes there.
+//!
+//! The pipe must be drained for as long as the library is loaded: a full pipe
+//! blocks its writer, and the writer is CoACD itself.
+namespace AcdProgress
+{
+	static std::mutex	mtx;
+	static QString	stage;			// last "- ..." line
+	static QString	detail;			// last ordinary line
+	static QStringList	warnings;	// anything above info, kept for the caller
+	static void *	pipeRead = nullptr;
+
+	static void reset()
+	{
+		std::lock_guard< std::mutex >	lock( mtx );
+		stage.clear();
+		detail.clear();
+		warnings.clear();
+	}
+
+	static QString text()
+	{
+		std::lock_guard< std::mutex >	lock( mtx );
+		if ( stage.isEmpty() && detail.isEmpty() )
+			return QString();
+		if ( detail.isEmpty() )
+			return stage;
+		if ( stage.isEmpty() )
+			return detail;
+		return stage + QLatin1StringView( " -- " ) + detail;
+	}
+
+	static QStringList takeWarnings()
+	{
+		std::lock_guard< std::mutex >	lock( mtx );
+		QStringList	w = warnings;
+		warnings.clear();
+		return w;
+	}
+
+	static void addLine( const QString & line )
+	{
+		// [2026-11-28 23:13:23.433] [CoACD] [info]  - Merge Convex Hulls
+		int	a = line.indexOf( QLatin1StringView( "[CoACD] [" ) );
+		if ( a < 0 )
+			return;
+		a += 9;
+		int	b = line.indexOf( QLatin1StringView( "] " ), a );
+		if ( b < 0 )
+			return;
+		QString	level = line.mid( a, b - a );
+		QString	msg = line.mid( b + 2 ).trimmed();
+		if ( msg.isEmpty() )
+			return;
+
+		std::lock_guard< std::mutex >	lock( mtx );
+		if ( msg.startsWith( QLatin1StringView( "- " ) ) ) {
+			stage = msg.mid( 2 );
+			detail.clear();
+		} else if ( level != QLatin1StringView( "info" ) ) {
+			if ( warnings.size() < 8 && !warnings.contains( msg ) )
+				warnings.append( msg );
+		} else {
+			detail = msg;
+		}
+	}
+
+#ifdef Q_OS_WIN32
+	static void readerThread()
+	{
+		char	buf[4096];
+		QByteArray	pending;
+		for (;;) {
+			unsigned long	n = 0;
+			if ( !ReadFile( pipeRead, buf, (unsigned long) sizeof( buf ), &n, nullptr ) || n == 0 )
+				return;
+			pending.append( buf, qsizetype( n ) );
+			for ( qsizetype nl = pending.indexOf( '\n' ); nl >= 0; nl = pending.indexOf( '\n' ) ) {
+				addLine( QString::fromUtf8( pending.left( nl ) ).trimmed() );
+				pending.remove( 0, nl + 1 );
+			}
+			if ( pending.size() > 65536 )		// a line that never ends
+				pending.clear();
+		}
+	}
+
+	//! Put the pipe in place. Must run before the CoACD library is loaded, and
+	//! only ever does anything once.
+	static bool begin()
+	{
+		struct SecAttrs { unsigned long len; void * sd; int inherit; };
+		static const bool	ok = []() -> bool {
+			void *	r = nullptr;
+			void *	w = nullptr;
+			SecAttrs	sa { (unsigned long) sizeof( SecAttrs ), nullptr, 1 };
+			if ( !CreatePipe( &r, &w, &sa, 1u << 20 ) )
+				return false;
+			if ( !SetStdHandle( 0xFFFFFFF5u /* STD_OUTPUT_HANDLE */, w ) )
+				return false;
+			pipeRead = r;
+			std::thread( readerThread ).detach();
+			return true;
+		}();
+		return ok;
+	}
+#else
+	static bool begin()
+	{
+		return false;
+	}
+#endif
+}
 
 // Brief description is deliberately not autolinked to class Spell
 /*! \file havok.cpp
@@ -109,7 +255,7 @@ public:
 	static float getHavokScale( const NifModel * nif );
 	static void getShapeData( QVector<MeshData> & meshes, NifModel * nif, const Node * node, int rootNode,
 								const QSet<quint32> * faceFilter = nullptr, int faceFilterShape = -1 );
-	static void createConvexShapes( QVector<MeshData> & meshes, CoACD & coacd );
+	static bool createConvexShapes( QVector<MeshData> & meshes, CoACD & coacd );
 	static void addLabel( QBoxLayout * parent, const QString & l );
 	static QDoubleSpinBox * addSpinBox( QBoxLayout * parent, const QString & l,
 										double v, double minVal, double maxVal, int nDigits );
@@ -233,8 +379,8 @@ public:
 		}
 		qint64	msSimplify = acpT.restart();
 
-		if ( enableCoACD )
-			createConvexShapes( meshes, coacd );
+		if ( enableCoACD && !createConvexShapes( meshes, coacd ) )
+			return index;			// cancelled; the file has not been touched
 		qint64	msCoacd = acpT.restart();
 
 		if ( meshes.size() > 1 )
@@ -877,13 +1023,13 @@ void spCreateCVS::getShapeData( QVector<MeshData> & meshes, NifModel * nif, cons
 	}
 }
 
-void spCreateCVS::createConvexShapes( QVector<MeshData> & meshes, CoACD & coacd )
+bool spCreateCVS::createConvexShapes( QVector<MeshData> & meshes, CoACD & coacd )
 {
 	if ( meshes.isEmpty() )
-		return;
+		return true;
 	const MeshData &	m = meshes.constFirst();
 	if ( m.verts.isEmpty() || m.indices.isEmpty() )
-		return;
+		return true;
 
 	CoACD::Mesh	coacdInput;
 	qsizetype	numVerts = m.verts.size();
@@ -902,9 +1048,84 @@ void spCreateCVS::createConvexShapes( QVector<MeshData> & meshes, CoACD & coacd 
 		coacdInput.indices[i][2] = int( m.indices.at( i * 3 + 2 ) );
 	}
 
-	std::vector< CoACD::Mesh >	coacdOutput = coacd.processMesh( coacdInput );
+	// The decomposition runs on its own thread, because it takes tens of
+	// seconds on a weapon -- 46 of them in the reading that prompted this --
+	// and a frozen window with no elapsed time and no way out is its own
+	// defect, separate from how long the work takes.
+	//
+	// The library is loaded here, on the GUI thread, for two reasons: the
+	// pipe that captures its log has to be in place before the first load,
+	// and processMesh() puts up a QMessageBox if the load fails, which from
+	// a worker thread would be a GUI call off the GUI thread.
+	coacd.verboseLog = AcdProgress::begin();
+	{
+		QLibrary	probe( QLatin1StringView( "lib_coacd" ) );
+		if ( !probe.load() ) {
+			Message::critical( nullptr, Spell::tr( "Failed to load CoACD library" ) );
+			return false;
+		}
+	}
+	AcdProgress::reset();
+
+	struct AcdJob {
+		CoACD	coacd;
+		CoACD::Mesh	input;
+		std::vector< CoACD::Mesh >	output;
+		std::atomic< bool >	done { false };
+	};
+	// Shared, so that abandoning the job is safe: nothing in the library can
+	// stop it, so Cancel stops the waiting and the thread runs on to its own
+	// end, releasing the last reference to this when it does.
+	auto	job = std::make_shared< AcdJob >();
+	job->coacd = coacd;
+	job->input = coacdInput;
+	std::thread( [job]() {
+		job->output = job->coacd.processMesh( job->input );
+		job->done.store( true );
+	} ).detach();
+
+	QProgressDialog	dlg( Spell::tr( "Decomposing..." ), Spell::tr( "Cancel" ), 0, 0, nullptr );
+	dlg.setWindowTitle( Spell::tr( "Create Convex Shapes" ) );
+	dlg.setWindowModality( Qt::ApplicationModal );
+	dlg.setMinimumDuration( 400 );		// instant jobs should not flash a dialog
+	dlg.setAutoClose( false );
+	dlg.setAutoReset( false );
+	dlg.setMinimumWidth( 460 );
+
+	QElapsedTimer	acdTimer;
+	acdTimer.start();
+	bool	cancelled = false;
+	while ( !job->done.load() ) {
+		QString	where = AcdProgress::text();
+		if ( where.isEmpty() )
+			where = Spell::tr( "working" );
+		dlg.setLabelText( Spell::tr( "%1\n\n%2 s elapsed. CoACD cannot be interrupted; Cancel stops"
+										" waiting for it and leaves the file untouched." )
+							.arg( where ).arg( acdTimer.elapsed() / 1000 ) );
+		QCoreApplication::processEvents( QEventLoop::AllEvents, 40 );
+		if ( dlg.wasCanceled() ) {
+			cancelled = true;
+			break;
+		}
+		QThread::msleep( 40 );
+	}
+	dlg.close();
+
+	for ( const QString & w : AcdProgress::takeWarnings() ) {
+		// CoACD says so itself when it cannot reach the hull count it was
+		// given.  That is the answer to "why are there more hulls than I
+		// asked for", and it was being discarded with the rest of the log.
+		Message::append( nullptr, Spell::tr( "Create Convex Shapes" ),
+							Spell::tr( "CoACD: %1" ).arg( w ), QMessageBox::Information );
+		acpLog( QStringLiteral( "CoACD: " ) + w );
+	}
+
+	if ( cancelled )
+		return false;
+
+	std::vector< CoACD::Mesh >	coacdOutput = job->output;
 	if ( coacdOutput.empty() )
-		return;
+		return true;
 
 	meshes.clear();
 	meshes.resize( qsizetype( coacdOutput.size() ) );
@@ -929,6 +1150,8 @@ void spCreateCVS::createConvexShapes( QVector<MeshData> & meshes, CoACD & coacd 
 			tp = tp + 3;
 		}
 	}
+
+	return true;
 }
 
 void spCreateCVS::addLabel( QBoxLayout * parent, const QString & l )
