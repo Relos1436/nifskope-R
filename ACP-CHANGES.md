@@ -446,6 +446,25 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
+### The log writes itself now (ALPHA 12.9)
+
+`acp-log.txt`, beside the executable, one timestamped line per convex
+shape generation, no setting to turn on. `NIFSKOPE_ACP_LOG` still
+overrides the path, and still switches on the chatty per-key and per-edit
+events, which would bury the one line per build that is worth keeping.
+
+The stage timings were opt-in behind that variable from the start, and
+the file was empty both times it was wanted, because nobody launches a GUI
+with an environment variable set. The numbers existed only in the Messages
+window, to be read back by hand or photographed, and reading a timing line
+off a photograph is how a wrong cause got diagnosed twice. A diagnostic
+that has to be armed in advance is missing exactly when something has just
+gone wrong.
+
+The file is opened and closed per line, so it is complete on disk the
+moment the line is written: a crash a minute later still leaves everything
+up to it, and nothing has to be saved first.
+
 ### What the 24 seconds actually was (ALPHA 12.8)
 
 The first timing line off a real build read `CoACD 23912 ms` for a hull of
@@ -859,7 +878,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.8 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.9 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -916,7 +935,8 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.5 | the selection is identified by block number rather than a persistent model index, so it really does survive the build; the redundant "combine or replace?" question is gone |
 | ALPHA 12.6 | existing collision is drawn light blue and translucent while region select is on, whether or not Show Collision is enabled |
 | ALPHA 12.7 | the selection finally does survive the build: a shape that has not loaded its geometry yet no longer counts as a changed shape. `Create Convex Shapes` is hidden while region select is on |
-| ALPHA 12.8 | the timing line reports Preprocess Mode and Resolution, measured to be the entire cost of a slow generation |
+| ALPHA 12.8 | the timing line reports Preprocess Mode and Resolution |
+| ALPHA 12.9 | the timings write themselves to `acp-log.txt` beside the executable, timestamped, with nothing to switch on |
 
 ## Not done
 

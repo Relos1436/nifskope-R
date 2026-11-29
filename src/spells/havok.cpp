@@ -739,8 +739,7 @@ public:
 
 			Message::append( nullptr, Spell::tr( "Create Convex Shapes" ), summary,
 								QMessageBox::Information );
-			if ( acpLogOn() )
-				acpLog( summary );
+			acpLog( summary );
 		}
 
 		return rigidBody;
