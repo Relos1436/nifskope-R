@@ -330,6 +330,41 @@
         </widget>
        </item>
        <item>
+        <widget class="QGroupBox" name="grpSaving">
+         <property name="title">
+          <string>Saving</string>
+         </property>
+         <property name="flat">
+          <bool>true</bool>
+         </property>
+         <layout class="QVBoxLayout" name="verticalLayoutSaving">
+          <item>
+           <widget class="QCheckBox" name="chkReorderBlocksOnSave">
+            <property name="toolTip">
+             <string>Runs Sanitize - Reorder Blocks before each save.</string>
+            </property>
+            <property name="text">
+             <string>Reorder blocks on save</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="lblReorderBlocksOnSave">
+            <property name="text">
+             <string>Writes the blocks in the order the game expects, which blocks inserted by a spell do not have. It renumbers every block, so assign a mesh's alternate textures in the Creation Kit after the nif is final - those records address a sub-object by position. A painted face selection is cleared when it runs.</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
         <spacer name="verticalSpacer_2">
          <property name="orientation">
           <enum>Qt::Vertical</enum>

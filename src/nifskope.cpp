@@ -36,6 +36,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "glview.h"
 #include "message.h"
 #include "spellbook.h"
+#include "spells/sanitize.h"
 #include "version.h"
 #include "gl/glscene.h"
 #include "model/kfmmodel.h"
@@ -1196,6 +1197,25 @@ void NifSkope::save()
 			QModelIndex idx = SpellBook::sanitize( nif );
 			if ( idx.isValid() )
 				select( idx );
+		}
+
+		// ACP: optional, off unless asked for.  Blocks a spell inserts land at
+		// the end of the file, which is not the order the game expects, and
+		// every collision build therefore needs Sanitize -> Reorder Blocks
+		// afterwards.  Doing it here makes that automatic and makes it the
+		// last thing to touch the file, which is where it has to be.
+		//
+		// Deliberately not part of auto-sanitize, where upstream keeps it out:
+		// it renumbers every block, and a Creation Kit alternate-texture
+		// record addresses a sub-object by position.  It runs after sanitize
+		// because sanitize can insert and remove blocks of its own.
+		if ( QSettings().value( "Settings/Nif/Reorder blocks on save", false ).toBool() ) {
+			// Block numbers are about to change under it, and reorderBlocks
+			// takes every block row out and puts it back, which invalidates
+			// the persistent index the selection uses to follow a renumbering.
+			if ( ogl && ogl->getScene() )
+				ogl->getScene()->clearRegionSelection();
+			spSanitizeBlockOrder::cast_Static( nif, QModelIndex() );
 		}
 
 		emit completeSave( nif->saveToFile( fname ), fname );

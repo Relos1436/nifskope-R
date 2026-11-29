@@ -446,6 +446,41 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
+### Reorder blocks on save (ALPHA 13.1)
+
+**Settings -> General -> NIF -> Saving -> Reorder blocks on save.** Off by
+default. With it on, every save ends with `Sanitize -> Reorder Blocks`,
+which is what a collision build needs anyway: blocks a spell inserts land
+at the end of the file, and that is not the order the game expects. Doing
+it on save also makes it the last thing to touch the file, which is where
+block ordering has to be.
+
+Upstream deliberately keeps this out of auto-sanitize --
+`spSanitizeBlockOrder::sanity()` returns false with the comment *"Can
+really only cause issues with rendering and textureset overrides via the
+CK"* -- so it is opt-in here rather than automatic, and the reason is
+written beside the checkbox.
+
+What that reason amounts to: a Creation Kit alternate-texture record
+addresses a sub-object by position, so renumbering can repoint it. In
+practice the risk is narrower than it sounds. The reorder walks the tree
+depth first and preserves sibling order, so it renumbers blocks without
+restructuring them -- measured across the project's 115 delivered weapons,
+every one has the same sequence of geometry blocks as its source. The
+rule that follows is about ordering of work, not about avoiding the
+feature: assign alternate textures in the CK **after** the nif is final.
+
+Two further consequences, both handled:
+
+* `reorderBlocks` takes every block row out and puts it back, which
+  invalidates the persistent index a painted selection uses to follow a
+  renumbering. The selection is cleared before the reorder runs rather
+  than left pointing at whatever now holds its number.
+* The spell is all-or-nothing: it builds the complete ordering, checks
+  every block is accounted for, and only then reorders. A file with a
+  block unreachable from any root link fails that check, logs it, and is
+  saved unchanged -- there is no half-ordered nif.
+
 ### CoACD runs on its own thread, and says where it is (ALPHA 13.0)
 
 A decomposition takes tens of seconds -- 46 of them in the reading that
@@ -924,7 +959,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 13.0 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 13.1 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -984,6 +1019,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.8 | the timing line reports Preprocess Mode and Resolution |
 | ALPHA 12.9 | the timings write themselves to `acp-log.txt` beside the executable, timestamped, with nothing to switch on |
 | ALPHA 13.0 | CoACD runs on a worker thread behind a progress dialog that names its stage and can be cancelled; its warnings are no longer discarded |
+| ALPHA 13.1 | optional `Reorder blocks on save`, in Settings -> General -> NIF, off by default |
 
 ## Not done
 
