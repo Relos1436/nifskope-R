@@ -467,8 +467,37 @@ line reported them:
 Sample Resolution is irrelevant: 96 ms at 200, 114 ms at 4000. Mesh size
 is irrelevant: 18 triangles cost 18.5 seconds and 450 triangles cost 22.9,
 because the voxel grid is sized by the resolution and not by the mesh.
-**Preprocess Resolution is the whole cost**, and 23330 ms against the
-23912 ms in the log is the match that settles it.
+
+**That is not what the 23912 ms was, though.** 23330 against 23912 looked
+like a match, and it was a coincidence: preprocessing is always off on the
+machine that produced the log. The second measurement, with preprocessing
+off throughout, found the real driver -- how concave the patch is, judged
+against **Threshold**:
+
+| Patch | Threshold 0.02 | 0.05 | 0.10 |
+| --- | --- | --- | --- |
+| smooth strip | 67 ms | 4 ms | 3 ms |
+| shallow zigzag | 7056 ms | 801 ms | 6 ms |
+| deep zigzag | **29191 ms** | 6683 ms | 3230 ms |
+
+CoACD recurses until every part's concavity falls below Threshold, running
+its MCTS cut search at every level. 0.02 is the aggressive end of that,
+and a blade face with a bevel, a fuller or a serrated edge does not reach
+it easily, so the search runs over and over. 23912 ms sits between the
+shallow and deep rows, which is where a real painted weapon face belongs.
+
+The hull gets worse as well as slower. Where the search recurses hard, the
+merged result comes back decimated to exactly the Max Convex Hull Vertex
+cap -- 40 vertices in every slow row above -- while the same patch at a
+threshold it can satisfy returns 14 to 30 vertices that came from the
+patch itself. A hull pinned to the cap is a sign the decomposition fought
+the geometry, not a hull anyone chose.
+
+Both readings carry the same practical answer: with Max Convex Hull set to
+1, CoACD spends all of this arriving at the convex hull of the painted
+faces, which Qhull returns in under a millisecond with no decimation at
+all. The log line said `qhull 0 ms` next to `CoACD 23912 ms` from the
+first reading onwards.
 
 It also changes the answer, which matters more than the time. With
 preprocessing off the hull has 14 vertices; with it on, 40 -- exactly the
