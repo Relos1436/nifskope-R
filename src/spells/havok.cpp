@@ -716,7 +716,8 @@ public:
 						 "  |  gather %6 ms, simplify %7 ms, CoACD %8 ms, qhull %9 ms,"
 						 " shrink %10 ms, write %11 ms"
 						 "  |  CoACD %12, radius %13, precision %14, max hulls %15,"
-						 " threshold %16, MCTS %17/%18/%19, sample res %20" )
+						 " threshold %16, MCTS %17/%18/%19, sample res %20,"
+						 " preprocess %21 res %22" )
 					.arg( inVerts ).arg( inTris )
 					.arg( meshes.size() ).arg( totalHullVerts ).arg( totalHullNorms )
 					.arg( msGather ).arg( msSimplify ).arg( msCoacd ).arg( msHull )
@@ -725,7 +726,16 @@ public:
 					.arg( double( precision ) ).arg( coacd.maxConvexHull )
 					.arg( double( coacd.threshold ) )
 					.arg( coacd.mctsNodes ).arg( coacd.mctsIteration ).arg( coacd.mctsMaxDepth )
-					.arg( coacd.sampleResolution );
+					.arg( coacd.sampleResolution )
+					// Measured: these two are the whole cost.  A 50 triangle
+					// patch takes 66 ms with preprocessing off and 23 seconds
+					// with it on at resolution 200, and the voxel grid does
+					// not care how big the mesh is -- 18 triangles cost the
+					// same.  Leaving them out of this line is what sent the
+					// first reading of it to the wrong conclusion.
+					.arg( coacd.preprocessMode == 0 ? "auto" :
+							( coacd.preprocessMode == 1 ? "on" : "off" ) )
+					.arg( coacd.prepResolution );
 
 			Message::append( nullptr, Spell::tr( "Create Convex Shapes" ), summary,
 								QMessageBox::Information );

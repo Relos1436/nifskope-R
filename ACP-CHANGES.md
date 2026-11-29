@@ -446,6 +446,42 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
+### What the 24 seconds actually was (ALPHA 12.8)
+
+The first timing line off a real build read `CoACD 23912 ms` for a hull of
+31 vertices and 43 triangles, and the explanation offered for it -- that
+Sample Resolution and the MCTS search dominate -- was wrong. The CoACD
+library ships as a DLL with a plain C entry point, so it can be driven
+from a few lines of ctypes without NifSkope in the way. Measured, on a
+36 vertex / 50 triangle open patch, with every other setting as the log
+line reported them:
+
+| Preprocess | Resolution | Time | Hull |
+| --- | --- | --- | --- |
+| Off | 50 | 68 ms | 14 vertices |
+| Off | 200 | 66 ms | 14 vertices |
+| Auto | 50 | 2747 ms | 40 vertices |
+| Auto | 200 | **23330 ms** | 40 vertices |
+| On | 200 | 23371 ms | 40 vertices |
+
+Sample Resolution is irrelevant: 96 ms at 200, 114 ms at 4000. Mesh size
+is irrelevant: 18 triangles cost 18.5 seconds and 450 triangles cost 22.9,
+because the voxel grid is sized by the resolution and not by the mesh.
+**Preprocess Resolution is the whole cost**, and 23330 ms against the
+23912 ms in the log is the match that settles it.
+
+It also changes the answer, which matters more than the time. With
+preprocessing off the hull has 14 vertices; with it on, 40 -- exactly the
+Max Convex Hull Vertex cap. Preprocessing voxel-remeshes the input into a
+closed manifold before decomposing it, so what comes back is the hull of a
+voxelized reconstruction of the painted patch rather than the hull of the
+patch. A painted region is an open surface, which is precisely the input
+that reconstruction has to invent geometry for.
+
+The log line now carries Preprocess Mode and Preprocess Resolution. Their
+absence is the reason one reading of it produced a confident wrong answer:
+the line named everything except the two fields that mattered.
+
 ### Why the selection kept clearing anyway (ALPHA 12.7)
 
 Two attempts at making a painted selection outlive the hull built from it
@@ -794,7 +830,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.7 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.8 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -851,6 +887,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.5 | the selection is identified by block number rather than a persistent model index, so it really does survive the build; the redundant "combine or replace?" question is gone |
 | ALPHA 12.6 | existing collision is drawn light blue and translucent while region select is on, whether or not Show Collision is enabled |
 | ALPHA 12.7 | the selection finally does survive the build: a shape that has not loaded its geometry yet no longer counts as a changed shape. `Create Convex Shapes` is hidden while region select is on |
+| ALPHA 12.8 | the timing line reports Preprocess Mode and Resolution, measured to be the entire cost of a slow generation |
 
 ## Not done
 
