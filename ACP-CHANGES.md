@@ -3,7 +3,7 @@
 A fork of [fo76utils/nifskope](https://github.com/fo76utils/nifskope), branched
 from `develop` at `3797c89` (build of Nov 16 2026).
 
-It adds four things:
+It adds six things:
 
 1. **Havok collision shapes can be edited from the keyboard**, in small exact
    steps, without leaving NifSkope.
@@ -13,8 +13,15 @@ It adds four things:
 3. **A region of a mesh can be painted and turned into one hull**, so a blade,
    a guard and a grip each get their own collision without the mesh being
    split.
-4. **Three headless command-line operations**, for editing meshes with no
+4. **Collision already on the weapon is visible while painting** -- drawn
+   light blue and see-through, so what is covered reads at a glance.
+5. **The generation reports itself** -- a timestamped line per build in
+   `acp-log.txt` and the Messages window, and a progress dialog for the
+   decomposition that names its stage and can be cancelled.
+6. **Three headless command-line operations**, for editing meshes with no
    window open.
+
+There is also one new setting, `Reorder blocks on save`, off by default.
 
 Nothing else is changed. No upstream behaviour is removed except one menu
 shortcut, noted below.

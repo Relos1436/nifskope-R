@@ -18,7 +18,16 @@ NifSkope is a tool for opening and editing the NetImmerse file format (NIF). NIF
 
 ## NifSkope R — collision editing and headless NIF commands
 
-**This repository is a fork of [fo76utils/nifskope](https://github.com/fo76utils/nifskope), branched from `develop` at `3797c89`.** It adds keyboard editing of Havok collision shapes, a right-click conversion from `bhkCylinderShape` to a convex hull, painting a region of a mesh and building a hull from it, and three headless command-line operations. Everything else below this section is upstream's own README, unchanged.
+**This repository is a fork of [fo76utils/nifskope](https://github.com/fo76utils/nifskope), branched from `develop` at `3797c89`.** It adds:
+
+* **Keyboard editing of Havok collision shapes** — radius, length, box extents, translation and rotation, in exact repeatable steps, on blocks upstream's drag transforms refuse outright.
+* **Painting a region of a mesh and building one hull from it**, so a blade, a guard and a grip each get their own collision without the mesh being split.
+* **A right-click conversion from `bhkCylinderShape` to a convex hull**, so a cylinder can be used as an editing guide and still ship as something the engine supports.
+* **Collision you can see while you work** — existing shapes drawn light blue and see-through while painting, so what is already covered reads at a glance.
+* **Diagnostics that write themselves** — one timestamped line per hull generation, and a progress dialog for the decomposition that names its stage and can be cancelled.
+* **Three headless command-line operations**, for editing meshes with no window open.
+
+Everything else below this section is upstream's own README, unchanged.
 
 Branches:
 
@@ -31,6 +40,20 @@ Branches:
 Portable Windows x64 builds are on the [Releases](https://github.com/Relos1436/nifskope-R/releases) page. Unzip anywhere and run `NifSkopeR.exe` — nothing is installed, and it does not interfere with an existing NifSkope install. The exe is unsigned, so SmartScreen will warn on first run.
 
 These are **alpha** builds: hand-tested during development, with no automated test coverage. Back up NIFs before editing them.
+
+#### What is new in ALPHA 13.1
+
+The [full notes](https://github.com/Relos1436/nifskope-R/releases/tag/acp-alpha13.1) have the reasoning; in short, since ALPHA 11:
+
+* **Two crashes fixed** in hull generation, both heap corruption that killed NifSkope minutes after the generation that caused it — a `Shape` written after the scene had freed it, and a NaN hull vertex that left a vertex merge indexing out of bounds. The second is upstream's, and reachable without painting anything.
+* **A painted selection survives the hull built from it**, and the scene rebuild that writing a hull causes. It clears on **Esc** or **Havok → Clear Painted Selection**, and nothing else.
+* **Existing collision is drawn light blue and see-through** while region select is on, whether or not Show Collision is enabled.
+* **CoACD runs on a worker thread**, behind a progress dialog that names the stage it is in — read out of CoACD's own log, which the wrapper used to discard — counts the seconds, and offers Cancel. Its warnings now surface too, including the one explaining why you got more hulls than you asked for.
+* **Every generation appends a timestamped line to `acp-log.txt`** beside the executable, and prints it to the Messages window: input and output counts, milliseconds per stage, and the settings that produced them.
+* **`Reorder blocks on save`**, a new option under Settings → General → NIF, off by default.
+* Upstream's *"combine into a list shape, or replace?"* question is gone; **Replace Existing Collision Shapes** is the single control over it.
+
+**No new keys.** Everything since ALPHA 11 is behaviour, display and diagnostics.
 
 ### Why
 
