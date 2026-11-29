@@ -138,12 +138,43 @@ Remembered between runs under `Spells/Havok/Create Convex Shape from Selection`.
 
 Other things worth knowing:
 
-* Hulls **accumulate**. If the collision object already has a shape you are asked whether to combine into a `bhkListShape`; if it already has one, the new hull is added to it. So blade, guard and grip are built one at a time and end up as sub-shapes of one list.
+* Hulls **accumulate**. A new hull is added to the collision object's `bhkListShape`, creating one if there is not already one, so blade, guard and grip are built one at a time and end up as sub-shapes of one list. To start over instead, tick **Replace Existing Collision Shapes** in the build dialog — that checkbox is the only control over it, and upstream's "combine or replace?" question is gone, since it could only ever appear when the box had been left clear and so asked again, in the opposite direction, what the dialog had already been told.
+* **What already has collision is drawn in light blue**, filled and see-through, for as long as the mode is on — whether or not Show Collision is enabled. Coverage is the question the mode exists to answer, so one colour for every shape reads better than eight Havok layer colours, and the fill shows volume where a wireframe hull over a wireframe mesh is just more lines.
+* **The selection survives the hull built from it**, and the scene rebuild that writing a hull causes. Build, look, grow, build again. It is cleared only by **Esc** or **Havok → Clear Painted Selection**.
+* **`Create Convex Shapes` is hidden while the mode is on.** The two entries sit together with nearly the same name and the whole-mesh one swallows the weapon in a single slab.
 * The **material is copied from the shape already on the weapon**, never defaulted.
 * The grow **welds vertices by position** before looking at which faces touch. A mesh duplicates vertices at every UV seam and shading split, so two triangles that visibly share an edge often share no index — growing on indices alone stops dead at an invisible seam down the middle of a blade.
 * Faces hidden behind other faces cannot be painted, which is what a brush should do. Orbit with Shift + drag to reach them.
 
 **There is no undo** for the hull, for the same reason as the cylinder conversion. The selection itself is free: Esc and paint again.
+
+### What a build costs, and the settings that decide it
+
+Every generation appends one timestamped line to **`acp-log.txt`, beside the executable** — input and output counts, milliseconds per stage, and the settings that produced them — and prints the same line to the Messages window. Nothing to switch on.
+
+```
+in: 85 verts 112 tris  ->  out: 1 shape(s), 27 hull verts, 36 planes
+  | gather 0 ms, simplify 0 ms, CoACD 46470 ms, qhull 0 ms, shrink 0 ms, write 44 ms
+  | CoACD on, radius 0, precision 0.02, max hulls 1, threshold 0.02, ...
+```
+
+**CoACD runs on a worker thread**, behind a progress dialog that names the stage it is in — those names are CoACD's own, read out of its log — counts the seconds, and offers Cancel. Cancel cannot stop the library, which exports no cancel of any kind, so it stops waiting and leaves the file untouched. CoACD's warnings now reach the Messages window too, including the one that explains why you got more hulls than you asked for.
+
+What the settings actually do, measured by driving the CoACD library directly rather than inferred:
+
+* **`Max Convex Hull` is a merge target, and 0 or -1 mean "do not merge"** rather than "no limit" — `merge` is set from `maxConvexHull > 0`. Give it a real number and it hits it.
+* **`Max Convex Hull Vertex` is a CoACD parameter the shape writer never reads.** With CoACD off it does nothing at all. Hull density in that path is set by **Precision**, which becomes Qhull's roundoff.
+* **Cost is how concave the selection is, judged against `Threshold`.** The same 50-triangle patch takes 67 ms smooth, 7.1 s with a shallow zigzag and 29.2 s with a deep one, all at threshold 0.02 — and 3.2 s at 0.10. Sample Resolution, the MCTS values, input scale, extrude and PCA are all within noise.
+* **Preprocess Mode costs 23 seconds against 66 ms**, and changes the answer: it voxel-remeshes the input into a closed manifold first, so the hull comes from a reconstruction of your selection rather than your selection.
+* **The same settings give the same hull.** Seed 0 is deterministic, so re-running an unsatisfying result changes nothing — change **Random Seed**.
+
+With `Max Convex Hull` at 1, CoACD decomposes and then merges back to one piece, which is the convex hull of the input — what Qhull already returns in under a millisecond. Switch **Enable CoACD** off for single-region work.
+
+### Reorder blocks on save
+
+**Settings → General → NIF → Saving.** Off by default. Every save then ends with `Sanitize → Reorder Blocks`, which a collision build needs anyway: blocks a spell inserts land at the end of the file, not in the order the game expects, and on save it is the last thing to touch the file.
+
+Upstream keeps this out of auto-sanitize because renumbering can repoint a Creation Kit alternate-texture record, which addresses a sub-object by position. The practical rule is about the order of work — assign alternate textures in the CK **after** the nif is final. The reorder preserves sibling order, so it renumbers blocks without restructuring them. A painted selection is cleared before it runs, because reordering invalidates the index the selection follows.
 
 ### Headless mode — editing NIFs with no window open
 
