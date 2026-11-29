@@ -718,6 +718,10 @@ void Node::drawTriangleIndex( const QVector<Vector3> & verts, const Triangle & t
 	scene->renderText( position, QString( "%1" ).arg( i ) );
 }
 
+//! ACP: collision drawn while painting a region. Light blue, and see-through
+//! where it is filled, so the weapon shows through what already has collision.
+static const FloatVector4	acpRegionCollisionColor( 0.35f, 0.72f, 1.0f, 1.0f );
+
 void Node::drawHvkShape( const NifModel * nif, const QModelIndex & iShape, HvkShapeStackItem * stack,
 							Scene * scene, FloatVector4 origin_color4fv, const Matrix4 & parentTransform )
 {
@@ -820,15 +824,26 @@ void Node::drawHvkShape( const NifModel * nif, const QModelIndex & iShape, HvkSh
 
 	} else if ( name == "bhkConvexVerticesShape" ) {
 		scene->drawConvexHull( nif, iShape, 1.0 );
-#if 0
-		if ( Options::getHavokState() == HAVOK_SOLID ) {
-			QColor c = Options::hlColor();
-			c.setAlphaF( 0.3 );
-			scene->setGLColor( c );
 
-			scene->drawConvexHull( nif, iShape, havokScale, true );
+		// ACP: and fill it, see-through, while a region is being painted.  A
+		// wireframe hull over a wireframe mesh is two sets of lines and no
+		// sense of volume; a translucent surface says which parts of the
+		// weapon are inside collision already and still lets the mesh show
+		// through.  Depth writes are off for the fill so it shades what is
+		// behind it without hiding the painted faces drawn afterwards.
+		if ( scene->isSelModeRegion() && !scene->selecting ) {
+			FloatVector4	fillColor( acpRegionCollisionColor );
+			fillColor[3] = 0.28f;
+			FloatVector4	lineColor( scene->currentGLColor );
+			scene->setGLColor( fillColor );
+			glDepthMask( GL_FALSE );
+			// Same scale as the wireframe above: drawConvexHull caches the
+			// generated triangles per block, so a second scale would silently
+			// reuse the first one's geometry anyway.
+			scene->drawConvexHull( nif, iShape, 1.0, true );
+			glDepthMask( GL_TRUE );
+			scene->setGLColor( lineColor );
 		}
-#endif
 
 	} else if ( name == "bhkPackedNiTriStripsShape" || name == "hkPackedNiTriStripsData" ) {
 		QModelIndex iData = nif->getBlockIndex( nif->getLink( iShape, "Data" ) );
@@ -1408,7 +1423,13 @@ void Node::drawHavok()
 	};
 
 	int color_index = nif->get<int>( iBody, "Layer" ) & 7;
-	scene->setGLColor( colors[ color_index ] );
+	// ACP: in region select mode every collision shape is drawn in one light
+	// blue instead of its Havok layer colour.  The layer is not the question
+	// being asked in that mode -- what is already covered is -- and a single
+	// colour reads as coverage at a glance, where eight do not.
+	FloatVector4	hvkColor = ( scene->isSelModeRegion() ? acpRegionCollisionColor
+														: colors[ color_index ] );
+	scene->setGLColor( hvkColor );
 
 	QModelIndex	iShape = nif->getBlockIndex( nif->getLink( iBody, "Shape" ) );
 	if ( !scene->selecting ) {
@@ -1424,7 +1445,7 @@ void Node::drawHavok()
 
 	Matrix4 *	m = scene->currentModelViewMatrix;
 	scene->pushModelViewMatrix();
-	drawHvkShape( nif, iShape, nullptr, scene, colors[ color_index ], *m );
+	drawHvkShape( nif, iShape, nullptr, scene, hvkColor, *m );
 	scene->currentModelViewMatrix = m;
 
 	if ( scene->hasOption(Scene::ShowAxes) ) {

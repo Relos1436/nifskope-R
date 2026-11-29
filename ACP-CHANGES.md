@@ -446,6 +446,63 @@ That prompt is upstream's own behaviour, reproduced here rather than shared,
 because `spCreateCVS` is long and relied on and refactoring its write path for
 this would risk it for no gain.
 
+### Existing collision shows through, in blue (ALPHA 12.6)
+
+While region select is on, every collision shape on the weapon is drawn in
+one light blue instead of its Havok layer colour, and convex hulls are
+filled translucently as well as outlined. The layer colour is not the
+question being asked in that mode -- what is already covered is -- and one
+colour reads as coverage at a glance where eight do not. The fill is what
+makes it legible: a wireframe hull over a wireframe mesh is two sets of
+lines and no sense of volume, while a see-through surface says which parts
+of the weapon are inside collision already and still lets the mesh show
+through. Depth writes are off for the fill, so it shades what is behind it
+without hiding the painted faces drawn afterwards.
+
+Collision is drawn in this mode whether or not **Show Collision** is
+switched on. Having to remember a second toggle to see the answer the mode
+exists to give is a trap.
+
+The solid draw is not new code so much as revived code: upstream has it,
+written against the `Options` class that no longer exists, sitting under
+`#if 0` in `drawHvkShape`.
+
+### What the CoACD settings actually bind (ALPHA 12.6)
+
+Asked to check whether the fork had broken `Max Convex Hull` or `Max Convex
+Hull Vertex`, since neither was being respected. It has not, and the
+difference between what the labels promise and what the code does is worth
+writing down.
+
+`src/lib/coacd.cpp`, `src/lib/coacd.h`, `src/lib/qhull.cpp` and
+`src/lib/qhull.h` are byte for byte upstream's at the fork point
+(`3797c893`). In `havok.cpp` the only lines this fork removes from
+upstream's generator are the `!scene && scene->renderer` null dereference
+(twice), the `getShapeData` signature, the uninitialised `int i_merge,
+j_merge`, and the list shape question. Nothing touches how many hulls come
+back or how many vertices they have.
+
+**`Max Convex Hull Vertex` is a CoACD parameter and nothing else.** It
+appears in exactly two places outside the dialog: assigned to the `CoACD`
+object when `Enable CoACD` is ticked, and forwarded to the `lib_coacd`
+library. The code that writes the `bhkConvexVerticesShape` never reads it.
+With CoACD switched off it does nothing whatsoever -- which is exactly the
+case of a standard generation exceeding it.
+
+**The fork's own hull is controlled by `Precision`, through Qhull's
+roundoff.** `compute_convex_hull` builds the flag string `qhull i Qt E<n>`,
+where `E` is Qhull's maximum roundoff and `n` is the Precision field
+divided by the Havok scale. A finer precision keeps more facets, so it
+keeps more vertices. There is no vertex cap in that path at all.
+
+**`Max Convex Hull` is a merge target, not a cap**, and it is bounded by
+`Threshold`: `coacd.merge` is set to `maxConvexHull > 0`, and CoACD merges
+pieces only while the result stays under the concavity threshold. Asking
+for one hull with a threshold of 0.02 asks for something CoACD will refuse
+when merging would exceed it, and it returns what it has. `Threshold` is
+the knob that moves the count; `Max Convex Hull` only says where to stop
+once merging is allowed.
+
 ### One question, not two (ALPHA 12.5)
 
 Upstream asks, after building a hull onto a weapon that already has
@@ -712,7 +769,7 @@ The title bar reads `NifSkope R …` and ends with a marker naming the feature
 set, currently:
 
 ```
-[ACP ALPHA 12.5 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
+[ACP ALPHA 12.6 - nudge: R radius, L len (Shift/Ctrl one end), L/W/H box, X/Y/Z move + Shift rotate, cylinder X/Y/Z/W per vertex (Shift=A, Alt=B); right-click a cylinder to bake it into a convex hull; Select Collision Region paints faces (drag, Ctrl erase, B grow, [ ] brush size) and builds a hull from them]
 ```
 
 If that marker is absent it is a stock build and none of this works. The marker
@@ -767,6 +824,7 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.3 | fixed two heap-corrupting crashes in hull generation: a `Shape` written after the scene freed it, and a NaN hull vertex that left the vertex merge indexing out of bounds. Stage timings print to the Messages window |
 | ALPHA 12.4 | a painted selection survives the hull built from it, and the scene rebuild that follows; it clears only on request |
 | ALPHA 12.5 | the selection is identified by block number rather than a persistent model index, so it really does survive the build; the redundant "combine or replace?" question is gone |
+| ALPHA 12.6 | existing collision is drawn light blue and translucent while region select is on, whether or not Show Collision is enabled |
 
 ## Not done
 

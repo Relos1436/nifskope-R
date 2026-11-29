@@ -460,7 +460,11 @@ void Scene::draw()
 
 	if ( hasOption(ShowNodes) )
 		drawNodes();
-	if ( hasOption(ShowCollision) )
+	// ACP: while a region is being painted, the collision already on the
+	// weapon is drawn whether or not Show Collision is switched on.  Deciding
+	// what still needs covering is the entire point of the mode, and having
+	// to remember a second toggle to see the answer is a trap.
+	if ( hasOption(ShowCollision) || isSelModeRegion() )
 		drawHavok();
 	if ( hasOption(ShowMarkers) )
 		drawFurn();
