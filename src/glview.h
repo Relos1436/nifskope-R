@@ -275,8 +275,27 @@ private:
 	//! Everything reachable from these faces across shared edges, the seeds
 	//! included. Does not touch the selection.
 	QSet< quint32 > regionFlood( const QSet< quint32 > & seeds, bool toIsland ) const;
+	//! What one region pick found.  More than the face under the cursor,
+	//! because at a single pixel a press on the background and a render that
+	//! came back with no mesh in it at all are the same answer, and they call
+	//! for opposite responses: the first is how the camera is still reached in
+	//! this mode, the second is a fault.
+	struct RegionPick
+	{
+		bool rendered = false;		//!< the offscreen ID image was produced
+		bool onMesh = false;		//!< a mesh was under the cursor
+		bool anyMesh = false;		//!< some mesh is in the image, anywhere
+		quint32 tri = 0;
+		int blockNum = -1;
+	};
 	//! The single face under the cursor, if any, and the block it belongs to.
-	bool regionFaceAt( const QPointF & pos, quint32 & tri, int & blockNum );
+	RegionPick regionFaceAt( const QPointF & pos );
+	//! Why the last left press in region select did not paint, shown in the
+	//! corner of the view for a moment.  Empty when there is nothing to say.
+	QString regionHint;
+	qint64 regionHintMs = 0;
+	//! Say it in the corner, log it, and repaint once it has expired.
+	void setRegionHint( const QString & s );
 	//! State of the stroke in progress: what was selected before it began,
 	//! and the face it started on, so that a click (a stroke that never
 	//! moved) can take or drop a whole section instead of a brush mark.
@@ -286,6 +305,8 @@ private:
 	bool regionSeedWasSelected = false;
 	//! The shape the region selection belongs to, or nullptr.
 	class Shape * regionTargetShape() const;
+	//! True when the scene holds at least one shape with geometry loaded.
+	bool sceneHasGeometry() const;
 	//! Draw the brush as the mouse cursor, so its size is visible.
 	void updateRegionCursor();
 

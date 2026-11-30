@@ -217,6 +217,22 @@ public:
 	//! drawSelection() runs twice in a frame when there is a transparency
 	//! pass, which would stack the overlay's alpha on itself.
 	mutable bool regionOverlayDrawn = false;
+	//! Cache behind regionVertexCount(), and the face count and shape it was
+	//! taken for.  -1 means nothing has been counted yet.
+	mutable qsizetype regionVertCount = 0;
+	mutable qsizetype regionVertCountFaces = -1;
+	mutable int regionVertCountBlock = -1;
+	//! Distinct vertices used by the painted faces: the number the hull
+	//! generator will actually be handed, counted exactly as the spell counts
+	//! it so the viewport and the generator can never disagree.
+	//!
+	//! Counted on demand and cached. A stroke either paints or erases, never
+	//! both, so the size of the face set plus the shape it belongs to is
+	//! enough to tell a stale count from a current one. Nothing is cached
+	//! until the shape is found with its triangles loaded -- a count taken
+	//! during a scene rebuild would be zero, and would then stick.
+	qsizetype regionVertexCount() const;
+
 	void clearRegionSelection();
 	void validateRegionSelection();
 	//! Turn region select on or off without losing the selection.

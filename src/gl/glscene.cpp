@@ -315,6 +315,55 @@ void Scene::clearRegionSelection()
 	regionNif = nullptr;
 	regionTris.clear();
 	regionTriCount = 0;
+	regionVertCount = 0;
+	regionVertCountFaces = -1;
+	regionVertCountBlock = -1;
+}
+
+//! Counted the way spCVSFromRegion counts, bounds checks included, so that the
+//! number on screen is the number the generator will report back.  Out of
+//! range indices are skipped rather than trusted: triangle numbers are not
+//! persistent, and a stale one would otherwise read past the end.
+qsizetype Scene::regionVertexCount() const
+{
+	if ( regionTris.isEmpty() || regionShapeBlock < 0 )
+		return 0;
+	if ( regionVertCountFaces == regionTris.size() && regionVertCountBlock == regionShapeBlock )
+		return regionVertCount;
+
+	for ( const Shape * s : shapes ) {
+		if ( !s || s->id() != regionShapeBlock )
+			continue;
+		// Mid rebuild the geometry is not back yet.  Counting now would give
+		// zero, and caching that zero would keep it on screen until the face
+		// set next changed size.
+		if ( s->triangles.isEmpty() )
+			return regionVertCount;
+
+		QSet< quint32 >	usedVerts;
+		usedVerts.reserve( int( std::min< qsizetype >( regionTris.size() * 3, 1 << 20 ) ) );
+		for ( quint32 t : regionTris ) {
+			if ( qsizetype( t ) >= s->triangles.size() )
+				continue;
+			const Triangle &	tri = s->triangles.at( qsizetype( t ) );
+			if ( qsizetype( quint32( tri[0] ) ) >= s->verts.size()
+				|| qsizetype( quint32( tri[1] ) ) >= s->verts.size()
+				|| qsizetype( quint32( tri[2] ) ) >= s->verts.size() ) {
+				continue;
+			}
+			for ( int e = 0; e < 3; e++ )
+				usedVerts.insert( quint32( tri[e] ) );
+		}
+
+		regionVertCount = usedVerts.size();
+		regionVertCountFaces = regionTris.size();
+		regionVertCountBlock = regionShapeBlock;
+		return regionVertCount;
+	}
+
+	// The shape is not in the scene at this instant: keep the last count
+	// rather than flashing a zero through a rebuild.
+	return regionVertCount;
 }
 
 void Scene::updateLodLevel( int level )

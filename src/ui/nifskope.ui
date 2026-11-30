@@ -1988,11 +1988,15 @@ background: qradialgradient(spread:pad, cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0
    <property name="checkable">
     <bool>true</bool>
    </property>
+   <property name="icon">
+    <iconset resource="../../res/nifskope.qrc">
+     <normaloff>:/btn/selectRegion</normaloff>:/btn/selectRegion</iconset>
+   </property>
    <property name="text">
-    <string>Select Collision Region</string>
+    <string>Collision Region</string>
    </property>
    <property name="toolTip">
-    <string>Paint a region of a mesh to build a collision hull from (drag to paint, Ctrl+drag to erase, B to grow, [ and ] for brush size)</string>
+    <string>Collision Region</string>
    </property>
   </action>
   <action name="aDoSkinning">

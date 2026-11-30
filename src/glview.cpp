@@ -83,6 +83,11 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <cstdio>
 
+//! ACP: how long a region-select hint stays in the corner of the view.
+//! Declared here because both paintGL, which draws it, and setRegionHint,
+//! which times the repaint that takes it away, are measured against it.
+static const qint64	regionHintTimeoutMs = 2600;
+
 // The ACP diagnostic log (NIFSKOPE_ACP_LOG) now lives in src/acplog.h, so that
 // the collision spells can write to the same file as the nudge.
 
@@ -703,6 +708,80 @@ void GLView::paintGL()
 	while ( ( err = glGetError() ) != GL_NO_ERROR )
 		qDebug() << tr( "glview.cpp - GL ERROR (paint): " ) << getGLErrorString( int(err) );
 
+	// ACP: how big the painted selection is, in the top right corner, while
+	// the mode that makes one is on.  The hull settings are chosen against
+	// this number -- it is the generator's input size -- and it was only ever
+	// visible after the build, in the summary line, when changing the
+	// selection meant painting it again.  Drawn in the same colour as the
+	// faces it counts, over a dark outline so it stays legible on a light
+	// mesh.
+	//
+	// QPainter last, after the scene and after stopProgram(): it binds its own
+	// program and leaves the context as it finds it only loosely, so nothing
+	// of ours may depend on GL state after this point.
+	if ( scene && scene->isSelModeRegion() ) {
+		FloatVector4	hc( scene->highlightColor );
+		QColor	countColor;
+		countColor.setRgbF( qreal( hc[0] ), qreal( hc[1] ), qreal( hc[2] ), 1.0 );
+
+		// The second line says why a press did not paint, in the mode's own
+		// orange rather than the selection's colour, so it does not read as
+		// part of the count above it.
+		QList< std::pair< QString, QColor > >	lines;
+
+		qsizetype	nVerts = scene->regionVertexCount();
+		if ( nVerts > 0 )
+			lines.append( { tr( "%1 verts" ).arg( nVerts ), countColor } );
+
+		if ( !regionHint.isEmpty() ) {
+			if ( ( QDateTime::currentMSecsSinceEpoch() - regionHintMs ) < regionHintTimeoutMs )
+				lines.append( { regionHint, QColor( 255, 176, 64 ) } );
+			else
+				regionHint.clear();
+		}
+
+		if ( !lines.isEmpty() ) {
+			QPainter	p( this );
+			p.setRenderHint( QPainter::Antialiasing, true );
+			p.setRenderHint( QPainter::TextAntialiasing, true );
+
+			QFont	f( p.font() );
+			f.setPointSizeF( std::max( 7.5, f.pointSizeF() * 0.85 ) );
+			p.setFont( f );
+
+			const int	margin = 6;
+			int	lineH = QFontMetrics( f ).height() + 2;
+			int	row = 0;
+
+			for ( const auto & i : lines ) {
+				QRect	box( margin, margin + ( row * lineH ),
+				             std::max( 0, width() - ( margin * 2 ) ), 64 );
+				row++;
+
+				// A one pixel dark halo rather than a filled plate: the text
+				// has to be readable over whatever is behind it without
+				// hiding any of the mesh it is describing.
+				p.setPen( QColor( 0, 0, 0, 190 ) );
+				for ( int dy = -1; dy <= 1; dy++ ) {
+					for ( int dx = -1; dx <= 1; dx++ ) {
+						if ( dx || dy ) {
+							p.drawText( box.translated( dx, dy ),
+							            Qt::AlignTop | Qt::AlignRight, i.first );
+						}
+					}
+				}
+				p.setPen( i.second );
+				p.drawText( box, Qt::AlignTop | Qt::AlignRight, i.first );
+			}
+			p.end();
+
+			// QPainter can leave an error of its own behind; it must not be
+			// reported as ours on the next frame.
+			while ( glGetError() != GL_NO_ERROR )
+				;
+		}
+	}
+
 #if DEBUG_FRAME_TIME
 	glFlush();
 	glFinish();
@@ -1063,6 +1142,18 @@ Shape * GLView::regionTargetShape() const
 	return nullptr;
 }
 
+// Does the scene hold any mesh geometry at all?  Used only to tell a scene
+// that cannot be picked from one that has nothing in it to pick: the second
+// is an ordinary nif, and must not be reported as a fault.
+bool GLView::sceneHasGeometry() const
+{
+	for ( const Shape * s : scene->shapes ) {
+		if ( s && !s->triangles.isEmpty() && !s->verts.isEmpty() )
+			return true;
+	}
+	return false;
+}
+
 // The brush is drawn as the mouse cursor, which is the only size readout there
 // is: the viewport has no text layer to print one in.
 void GLView::updateRegionCursor()
@@ -1372,10 +1463,12 @@ QSet< quint32 > GLView::regionFlood( const QSet< quint32 > & seeds, bool toIslan
 // belongs to.  Used to decide what a press means: on the mesh it paints, off
 // the mesh the left button is the camera's as usual, and a click on a face
 // that is already painted drops its whole section.
-bool GLView::regionFaceAt( const QPointF & pos, quint32 & tri, int & blockNum )
+GLView::RegionPick GLView::regionFaceAt( const QPointF & pos )
 {
+	RegionPick	r;
+
 	if ( !( model && scene->isSelModeRegion() && isValid() && isVisible() && scene->renderer ) )
-		return false;
+		return r;
 
 	QList<DrawFunc>	df;
 	df << &Scene::drawShapes;
@@ -1390,16 +1483,59 @@ bool GLView::regionFaceAt( const QPointF & pos, quint32 & tri, int & blockNum )
 		popGLContext( prvContext );
 	}
 	if ( !ok )
-		return false;
+		return r;
+	r.rendered = true;
 
 	double	p = devicePixelRatioF();
 	int	id = decodeSelectionPixel( img, int( pos.x() * p + 0.5 ), int( pos.y() * p + 0.5 ) );
-	if ( id < 0 )
-		return false;		// background: nothing was hit
+	if ( id >= 0 ) {
+		r.onMesh = true;
+		r.anyMesh = true;
+		r.blockNum = id & 0x7FFF;
+		r.tri = quint32( (unsigned int) id >> 15 );
+		return r;
+	}
 
-	blockNum = id & 0x7FFF;
-	tri = quint32( (unsigned int) id >> 15 );
-	return true;
+	// Background under the cursor.  Ordinary -- but an ID image with no mesh
+	// anywhere in it reads exactly the same at one pixel, and that is the
+	// state in which the brush goes dead while the viewport still shows a
+	// model and the brush circle is still on the pointer: nothing to paint,
+	// no reason given, and the left button silently back to the camera.  A
+	// coarse grid tells the two apart for a fraction of the cost of reading
+	// every pixel, and is only paid for on a press that did not paint.
+	const int	step = 8;
+	for ( int y = step / 2; y < img.height() && !r.anyMesh; y += step ) {
+		for ( int x = step / 2; x < img.width(); x += step ) {
+			if ( decodeSelectionPixel( img, x, y ) >= 0 ) {
+				r.anyMesh = true;
+				break;
+			}
+		}
+	}
+
+	return r;
+}
+
+// ACP: a press in region select that did not paint, explained where it
+// happened.  It used to be silent, and the reasons it happens are not
+// guessable from the chair: the brush circle is still on the pointer, the
+// painted faces are still lit, and the left button just turns the model.
+// Worse, every one of them LOOKS like the same bug, so the fix that gets
+// found is whatever happened to be tried next -- saving the file and coming
+// back.
+//
+// Written to the log as well as the screen.  The log is the default path, not
+// the opt-in verbose one: these are rare, one line each, and they are exactly
+// what is wanted after the fact.
+void GLView::setRegionHint( const QString & s )
+{
+	regionHint = s;
+	regionHintMs = QDateTime::currentMSecsSinceEpoch();
+	acpLog( QStringLiteral( "region press did not paint: " ) + s );
+	update();
+	// Time itself out: with the mouse put down and nothing moving, no other
+	// repaint is coming to take it off the screen.
+	QTimer::singleShot( int( regionHintTimeoutMs ) + 100, this, [this]() { update(); } );
 }
 
 void GLView::center()
@@ -2488,31 +2624,64 @@ void GLView::mousePressEvent( QMouseEvent * event )
 	// ACP: in region select the left button paints faces instead of orbiting,
 	// and Ctrl erases them.  Shift is deliberately left to the camera, so the
 	// model can still be turned around to paint the other side.
-	if ( scene->isSelModeRegion() && event->button() == Qt::LeftButton
-	     && !( event->modifiers() & ( Qt::ShiftModifier | Qt::AltModifier ) ) ) {
-		int	hitBlock = -1;
-		bool	onMesh = regionFaceAt( lastPos, regionSeedTri, hitBlock );
-		int	targetBlock = scene->regionShapeBlock;
+	if ( scene->isSelModeRegion() && event->button() == Qt::LeftButton ) {
+		Qt::KeyboardModifiers	mods = event->modifiers();
 
-		// Press on empty space and the left button is the camera's, exactly as
-		// it is with region select switched off -- the mode should cost you
-		// the ability to turn the model around only while you are actually
-		// over it.  A press on a DIFFERENT mesh than the one the selection
-		// belongs to counts as empty space too: a hull comes from one shape,
-		// so there is nothing for a stroke there to do.  Esc first to move to
-		// another mesh.
-		regionSeedValid = ( onMesh && ( targetBlock < 0 || hitBlock == targetBlock ) );
+		if ( mods & ( Qt::ShiftModifier | Qt::AltModifier ) ) {
+			// Shift and Alt are the camera's in this mode, deliberately: the
+			// model has to stay turnable to paint its other side.  Said out
+			// loud, because a modifier the keyboard never reported released
+			// -- one lost key-up is enough -- takes painting away with
+			// nothing on screen to explain it, and the way out is to tap the
+			// key, not to save the file and start again.
+			setRegionHint( ( mods & Qt::ShiftModifier )
+			               ? tr( "Shift held: camera. Tap Shift to paint." )
+			               : tr( "Alt held: camera. Tap Alt to paint." ) );
+		} else {
+			RegionPick	hit = regionFaceAt( lastPos );
+			int	targetBlock = scene->regionShapeBlock;
 
-		if ( regionSeedValid ) {
-			regionPainting = true;
-			// What a stroke does is decided by the face it starts on:
-			// starting on painted ground erases, starting on bare ground
-			// paints, so clicking a painted section is how you drop it.
-			// Ctrl erases either way.
-			regionStrokeBefore = scene->regionTris;
-			regionSeedWasSelected = scene->regionTris.contains( regionSeedTri );
-			regionErasing = ( regionSeedWasSelected || bool( event->modifiers() & Qt::ControlModifier ) );
-			regionBrush( lastPos, lastPos, regionErasing );
+			// Press on empty space and the left button is the camera's,
+			// exactly as it is with region select switched off -- the mode
+			// should cost you the ability to turn the model around only while
+			// you are actually over it.  A press on a DIFFERENT mesh than the
+			// one the selection belongs to counts as empty space too: a hull
+			// comes from one shape, so there is nothing for a stroke there to
+			// do.  Esc first to move to another mesh.
+			regionSeedValid = ( hit.onMesh && ( targetBlock < 0 || hit.blockNum == targetBlock ) );
+
+			if ( regionSeedValid ) {
+				regionSeedTri = hit.tri;
+				regionPainting = true;
+				// What a stroke does is decided by the face it starts on:
+				// starting on painted ground erases, starting on bare ground
+				// paints, so clicking a painted section is how you drop it.
+				// Ctrl erases either way.
+				regionStrokeBefore = scene->regionTris;
+				regionSeedWasSelected = scene->regionTris.contains( regionSeedTri );
+				regionErasing = ( regionSeedWasSelected || bool( mods & Qt::ControlModifier ) );
+				regionBrush( lastPos, lastPos, regionErasing );
+			} else if ( ( !hit.rendered || !hit.anyMesh ) && sceneHasGeometry() ) {
+				// The brush does not read the picture on screen; it rasterises
+				// the scene again, offscreen, into an image of block and
+				// triangle numbers.  That render coming back with no mesh in
+				// it while the scene is holding geometry to draw means the
+				// scene is in a state it cannot be picked out of -- and the
+				// cure is a rebuild, which is why saving the file appeared to
+				// fix it.  Ask for the rebuild here instead, so the next press
+				// works.
+				//
+				// Gated on there being geometry at all: a nif with no mesh in
+				// it, only collision, would otherwise answer every press on
+				// the background with this, and rebuild the scene each time.
+				setRegionHint( tr( "view not ready: rebuilt, press again" ) );
+				if ( !doCompile )
+					doCompile = 1;
+				update();
+			} else if ( hit.onMesh ) {
+				// On a mesh, but not the one the selection belongs to.
+				setRegionHint( tr( "another mesh: Esc clears, then paint it" ) );
+			}
 		}
 	}
 }
