@@ -22,6 +22,9 @@ NifSkope is a tool for opening and editing the NetImmerse file format (NIF). NIF
 
 * **Keyboard editing of Havok collision shapes** — radius, length, box extents, translation and rotation, in exact repeatable steps, on blocks upstream's drag transforms refuse outright.
 * **Painting a region of a mesh and building one hull from it**, so a blade, a guard and a grip each get their own collision without the mesh being split.
+* **Fitting a capsule to a painted region**, for the hafts and grips that should never be a hull — with the radius inscribed rather than enclosing, so the capsule stays inside the handle.
+* **Moving a convex hull as a unit** — translate, turn and scale a finished hull, which until now could not be edited at all once it existed.
+* **Mirroring and duplicating a hull** from the right-click menu, so a symmetric pair is built once and reflected rather than fitted twice.
 * **A right-click conversion from `bhkCylinderShape` to a convex hull**, so a cylinder can be used as an editing guide and still ship as something the engine supports.
 * **Collision you can see while you work** — existing shapes drawn light blue and see-through while painting, so what is already covered reads at a glance.
 * **Diagnostics that write themselves** — one timestamped line per hull generation, and a progress dialog for the decomposition that names its stage and can be cancelled.
@@ -41,9 +44,15 @@ Portable Windows x64 builds are on the [Releases](https://github.com/Relos1436/n
 
 These are **alpha** builds: hand-tested during development, with no automated test coverage. Back up NIFs before editing them.
 
-#### What is new in ALPHA 13.1
+#### What is new in ALPHA 14
 
-The [full notes](https://github.com/Relos1436/nifskope-R/releases/tag/acp-alpha13.1) have the reasoning; in short, since ALPHA 11:
+* **A convex hull can be moved as a unit** — **X/Y/Z** to translate, **Shift + X/Y/Z** to turn about its own centroid, **S** to scale about it. Converting a cylinder to a hull used to be the last edit that shape could ever receive.
+* **Mirror Hull Across X / Y / Z** and **Duplicate Hull**, on the Havok page of the right-click menu for any `bhkConvexVerticesShape`. Mirror adds the reflection beside the original, so a crossguard is built once and reflected.
+* **Create Capsule from Selection**, beside the hull version. The axis is fitted to the painted cloud; the radius is the largest that stays *inside* the painted surface, and the dialog shows the smallest, median and largest distance so a stray vertex near the axis is visible rather than silent.
+
+**One new key: `S`.** It scales a hull while one is selected and is camera-back the rest of the time, the same trade `W` already makes.
+
+Since ALPHA 11, also:
 
 * **Two crashes fixed** in hull generation, both heap corruption that killed NifSkope minutes after the generation that caused it — a `Shape` written after the scene had freed it, and a NaN hull vertex that left a vertex merge indexing out of bounds. The second is upstream's, and reachable without painting anything.
 * **A painted selection survives the hull built from it**, and the scene rebuild that writing a hull causes. It clears on **Esc** or **Havok → Clear Painted Selection**, and nothing else.
@@ -53,7 +62,7 @@ The [full notes](https://github.com/Relos1436/nifskope-R/releases/tag/acp-alpha1
 * **`Reorder blocks on save`**, a new option under Settings → General → NIF, off by default.
 * Upstream's *"combine into a list shape, or replace?"* question is gone; **Replace Existing Collision Shapes** is the single control over it.
 
-**No new keys.** Everything since ALPHA 11 is behaviour, display and diagnostics.
+Everything in that second list is behaviour, display and diagnostics rather than new keys.
 
 ### Why
 
@@ -112,7 +121,8 @@ What it does:
 * The ring is **circumscribed**, not inscribed, so every facet sits on or outside the cylinder's surface. The overshoot is `1/cos(π/sides)`: 3.5% at 12 sides, 2.0% at 16, 0.9% at 24. Collision inside the visible weapon is collision the player never feels in VR, so erring outward is the point.
 * The hull is built analytically rather than through Qhull. A cylinder's hull is two regular polygons, so there is nothing for a solver to discover, and the vertex order stays deterministic.
 * `2 × sides` vertices and `sides + 2` half spaces, both written lexicographically sorted as vanilla files have them.
-* Half spaces carry an outward normal and **minus** the support distance, with the shell radius added back because Havok inflates the shape by it: `w = -dot(n, v) + Radius`. That is what `nif.xml` documents and what Bethesda's own meshes hold — checked against three of them, where every stored w was exactly minus the dot product of its normal with the furthest vertex. **ALPHA 11 wrote this with the opposite sign and was wrong**; fixed in ALPHA 12. A wrong sign there renders perfectly, since NifSkope draws the shape from its vertices and never reads the planes, and is inside out in the engine, which reads them.
+* Half spaces carry an outward normal and **minus** the support distance: `w = -dot(n, v_support)`. That is what Bethesda's own meshes hold — measured across five reference files, where every stored w was exactly minus the dot product of its normal with the furthest vertex, with no radius term. **ALPHA 11 wrote this with the opposite sign and was wrong**; fixed in ALPHA 12. A wrong sign there renders perfectly, since NifSkope draws the shape from its vertices and never reads the planes, and is inside out in the engine, which reads them.
+* The two generators in this fork disagree about the radius term by exactly `Radius`: `spCreateCVS` writes `-support`, matching the references, while `spCylinderToConvexHull` writes `-support + Radius`. At the house value of 0.001 Havok that is 0.07 Skyrim units — a rounding error, not a defect, and recorded here only so the two are not read side by side and one taken for broken. **What matters is the sign.**
 * The **material is copied from the cylinder**, never defaulted. It is a per-weapon choice.
 * Every reference to the cylinder is repointed in a single pass, so a rigid body's `Shape`, a `bhkConvexTransformShape` wrapper and an entry in a `bhkListShape`'s `Sub Shapes` array are all handled without special cases. The surrounding collision hierarchy and transforms are untouched.
 * It refuses rather than writing a broken shape when the cylinder has no length or no radius, or when the collision radius is too large for the shape to survive being shrunk by it.
@@ -241,7 +251,7 @@ Upstream's own fourteen cover bounds, tangent spaces, index optimisation, duplic
 | `src/gl/glshape.h` / `.cpp` | `drawRegionSelection`, the overlay for the selected faces |
 | `src/main.cpp` | window title: `NifSkope R` plus a build marker; and the three headless CLI operations |
 | `src/spells/havok.cpp` | `Convert Cylinder to Convex Hull`, the right-click spell that bakes a positioned `bhkCylinderShape` into a `bhkConvexVerticesShape`; `Create Convex Shape from Selection`, which builds one from painted faces |
-| `src/nifskope_ui.cpp` | the Select Collision Region action |
+| `src/nifskope_ui.cpp` | the Collision Region action |
 | `src/ui/nifskope.ui` | removed the bare `Z` shortcut from `aViewCenter`; added `aSelectRegion` |
 | `NifSkope.pro` | `TARGET = NifSkopeR` |
 

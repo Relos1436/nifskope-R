@@ -98,8 +98,9 @@ Down/Left decreases.
 | **Shift + L** | length, first end only (`First Point` / `Vertex A`) | `bhkCapsuleShape`, `bhkCylinderShape` | 0.0001 |
 | **Ctrl + L** | length, second end only (`Second Point` / `Vertex B`) | `bhkCapsuleShape`, `bhkCylinderShape` | 0.0001 |
 | **W / L / H** | `Dimensions` X / Y / Z (half-extents) | `bhkBoxShape` | 0.0001 per side |
-| **X / Y / Z** | translate along that axis | transform shapes, capsules, rigid bodies (cylinders below) | 0.0001 |
-| **Shift + X / Y / Z** | rotate about that axis | transform shapes, capsules, rigid bodies — **not** cylinders | 0.01° |
+| **X / Y / Z** | translate along that axis | transform shapes, capsules, rigid bodies, convex hulls (cylinders below) | 0.0001 |
+| **Shift + X / Y / Z** | rotate about that axis | transform shapes, capsules, rigid bodies, convex hulls — **not** cylinders | 0.01° |
+| **S** | scale about the shape's own centroid | `bhkConvexVerticesShape` | 0.0001 at the furthest vertex |
 
 **Capsules and cylinders share R and L**, but not position editing. Both are an
 axis between two end points plus a radius, so the radius and length keys work on
@@ -284,10 +285,11 @@ typed into Block Details through the delegate. Spells that insert and remove
 blocks never reach it. **Ctrl+Z will not undo this conversion.** Closing the
 file without saving is the way back.
 
-Conversion is also the last edit that can be made to that shape: once it is a
-set of loose vertices, the nudge keys cannot move it as a unit. If re-cutting
-hulls turns out to be common, group-nudge for hulls is its own feature, not a
-patch to this one.
+~~Conversion is also the last edit that can be made to that shape: once it is a
+set of loose vertices, the nudge keys cannot move it as a unit.~~ **No longer
+true as of ALPHA 14**, which gave hulls their own nudge branch — X/Y/Z to move,
+Shift+X/Y/Z to turn, S to scale, all about the hull's own centroid. Conversion
+is a one-way door no more. See *Moving a hull as a unit*, below.
 
 ### Status
 
@@ -837,6 +839,199 @@ Same as the cylinder conversion: the spell inserts blocks, and NifSkope's undo
 stack only carries values typed into Block Details. Ctrl+Z will not take a hull
 back. The selection itself is free to redo — Esc and paint again.
 
+## Moving a hull as a unit (ALPHA 14)
+
+`bhkConvexVerticesShape` has no transform of its own — it is a bag of vertices
+beside a bag of half spaces — so until now **converting a cylinder to a hull
+was the last edit that shape could ever receive.** A hull one unit out of
+place had to be rebuilt from scratch.
+
+Select it in the Block List and:
+
+| hold | effect |
+|---|---|
+| **X / Y / Z** | move every vertex along that axis |
+| **Shift + X / Y / Z** | turn the hull about its own centroid |
+| **S** | scale it about its own centroid |
+
+Centroid, not origin, so the hull turns and grows in place instead of orbiting
+the shape space's origin. The scale step is sized so the vertex furthest from
+the centroid moves one `NUDGE_STEP` per tap, which keeps the key's feel the
+same as every other nudge rather than making it depend on how big the hull is.
+
+**S is camera-back the rest of the time.** Which it means is decided in
+`eventFilter()` from the selected block — the same trade `W` already makes
+between a box width, a cylinder's fourth component and camera-forward. The
+camera key is lost only while a hull is the current block.
+
+### Every plane keeps its own offset
+
+This is the part that matters. A half space stores a normal and a `w`, and `w`
+is tied to the vertex that normal supports. Move the vertices and every `w` is
+wrong.
+
+The obvious fix — recompute `w = -dot(n, v_support)` from the moved vertices —
+would also **silently rewrite the file's convention**, and this fork has three
+of them in play at once: `spCreateCVS` writes `-support` with no radius term,
+`spCylinderToConvexHull` writes `-support + Radius`, and anything built before
+2026-11-29 carries the inverted sign. Moving a shape is not the moment to
+change any of that.
+
+So each plane's own offset from its support vertex is measured **before**
+anything moves, and written back after:
+
+```
+delta[i] = w[i] + support(n[i], verts)        // before
+...                                           // move the vertices
+w[i]     = delta[i] - support(n[i], verts)    // after
+```
+
+For a translation by **t**, support becomes `support + dot(n, t)`, so this
+gives `w - dot(n, t)` — exactly right. For a rotation about the centroid it is
+exact too, since `dot(Rn, c + R(v - c))` expands to `dot(Rn, c) + dot(n, v - c)`
+and the normals turn with the vertices. Scaling is not rigid, and there the
+offset is deliberately held constant while the geometry around it grows: the
+offset encodes a fixed distance (a radius term, a deliberate outward grow), not
+something that should scale with the shape.
+
+A rotation is orthonormal, so the normals stay unit length and only need
+turning, never renormalising.
+
+**The arrays are left in the order they were found.** Vanilla files keep both
+sorted lexicographically, and `spCylinderToConvexHull` sorts what it writes,
+but neither array is indexed by anything else — and re-sorting on every tap
+would make the rows jump about in Block Details while you are watching the
+number you are editing.
+
+### Status of the ALPHA 14 geometry
+
+**Checked numerically, not in the GUI.** Both ways a plane update can go wrong
+render perfectly on screen, which is how the inverted sign survived for weeks,
+so the arithmetic was measured before the build was handed over.
+
+The same update was reimplemented against a real deployed file --
+`1stpersonnordicgreatsword.nif`, 9 convex shapes, 21 to 60 planes each -- and
+put through six moves: translate on two axes, rotate 15 degrees and 90 degrees,
+and scale both up and down.
+
+| what was measured | result |
+|---|---|
+| every plane's residual before any move | exactly **+0.001** on 8 of 9 shapes, the file's own `bhkRadius`, which confirms this file's convention is `w = -support + Radius` |
+| drift in that residual set after each of the six moves | **1.4e-17 to 5.6e-17** -- float noise, i.e. the relationship is carried over intact |
+| planes still bounding their own vertices | yes, on every shape after every move |
+| `w` after a mirror, on each of X, Y and Z | **bit-identical**, drift exactly 0.0, as the reflection argument says it must be |
+
+The ninth shape reads +0.001575 rather than +0.001 before anything is touched
+-- one plane of its own sits a little further out than its support vertex --
+and that offset is carried through unchanged too, which is the whole point of
+preserving the offset rather than recomputing it.
+
+**None of this tests the Qt plumbing**: that the key is claimed, that the menu
+entry appears, that the right block is edited. Those need the GUI.
+
+## Mirroring and duplicating a hull (ALPHA 14)
+
+Right-click a `bhkConvexVerticesShape`, on the Havok page:
+
+* **Mirror Hull Across X / Y / Z** — adds the reflection beside the original,
+  which stays where it is.
+* **Duplicate Hull** — an unmirrored copy, in the same place.
+
+Mirror makes a *copy* rather than reflecting in place, because the case it
+exists for is a symmetric pair: a crossguard, two quillons, the wings of an axe
+head. Build one side well, mirror it, and the second side is both free and
+*exactly* symmetric, which hand-building it never is. That is where this
+project's remaining error lives — all five worst figures on the Nordic
+greatsword are its two crossguards.
+
+Duplicate does nothing visible on its own: the copy sits exactly on top of the
+original. It is the first half of building a repeated part — duplicate three
+times, then turn each copy 90° with Shift + X/Y/Z, which is how a four-flanged
+mace head is made out of one well-fitted flange.
+
+**A mirror needs no plane recomputation at all.** Reflecting through the plane
+`axis = 0` negates one component of every vertex and of every normal, and the
+dot product of two reflected vectors equals the dot product of the originals —
+so each plane's support distance, and with it its stored `w`, comes out
+identical. That holds whatever convention the file follows, so a mirror cannot
+quietly change a hull's sign in either direction. A reflection reverses
+orientation, and a convex hull has no winding to reverse: the vertices are a
+set and the planes are stated outright.
+
+### Attaching
+
+Both spells, and the capsule below, need to add a shape to the collision that
+is already there. The rules are the ones `Create Convex Shapes` follows at its
+own write site — an existing `bhkListShape` gains a member, a lone shape is
+wrapped in a new list together with the newcomer, and `Num Filters` is kept in
+step with `Num Sub Shapes`.
+
+That code is inline in `spCreateCVS::cast` and relied on by the whole
+generator, so it is **reproduced** in `acpAttachBeside()` rather than
+refactored out of it — the same call this fork already made once, for the
+combine prompt. A new list's `Material` is copied from the shape that was
+already there, never defaulted.
+
+Block numbers shift when a block is inserted, so every number is taken fresh
+from a `QPersistentModelIndex` at the moment it is used.
+
+If nothing in the file references the shape the new one was made from, it is
+left in the file attached to nothing and a message says so, rather than being
+silently dropped or guessed at.
+
+## Fitting a capsule to a selection (ALPHA 14)
+
+**Havok -> Create Capsule from Selection**, beside *Create Convex Shape from
+Selection* and reached the same way: paint, then right-click the shape or the
+node it hangs off.
+
+Painting could only ever make hulls, which left the one part of a weapon that
+is always a capsule — the haft, the grip — as the one part painting could not
+build.
+
+The axis is the dominant eigenvector of the painted cloud's covariance matrix,
+found by cyclic Jacobi rotation on the 3x3. Jacobi rather than anything
+cleverer because the matrix is 3x3 and symmetric, so it always converges, has
+no pivoting to get wrong and needs no library.
+
+### The radius is inscribed, not enclosing
+
+Deliberately the opposite of the rule hulls follow. A grip is a narrow waist
+between a pommel and a guard; `WORKFLOW.md` names a fat capsule as the defect
+outright, and records that enlarging one to cover the handle put collision
+*outside* the handle, which is what the player actually feels. So the suggested
+radius is the **smallest** perpendicular distance from the fitted axis to a
+painted vertex: the largest capsule that still fits inside.
+
+It is only suggested. One stray vertex near the axis — an end cap's centre
+point is the classic one, and it has cost this project a build before — drags
+the minimum down with nothing on screen to say so. The dialog therefore prints
+the smallest, median and largest distance together and lets the number be
+overridden before anything is written.
+
+### The end points are the painted extent
+
+Not pulled in by the radius. Havok caps a capsule with a hemisphere at each
+end, so the shape does reach a radius past them — into the pommel and the
+guard, which have collision of their own. That matches what `build_sword` does
+with its seams.
+
+And it is the whole reason this is worth having. `WORKFLOW.md` records that the
+pommel seam is cut *below* the pommel's flare, so the fitted capsule comes out
+**short** of the part the hand closes on, with a manual `nifcoll
+capsule-endpoints` step to fix it afterwards — and that **two attempts to
+detect the grip tube numerically were both backed out** for returning nonsense
+on three of five swords. Painting it is that detection, done by eye.
+
+The material is copied from the collision already on the weapon, through the
+root shape or, when that is a list, its first member. Never defaulted: the
+material is chosen per weapon, and a default here is how a dagger material ends
+up on an axe. If the node carries no collision at all, the capsule is created
+unattached with NifSkope's default material and a message says both things
+outright.
+
+As with a hull, the selection **stays painted** afterwards.
+
 ## Headless mode and the three CLI operations
 
 Normally NifSkope is a window you click in. **Headless mode** — `--no-gui` plus
@@ -953,7 +1148,7 @@ transposes a rotation — no error, just a wrong result.
 | `src/gl/glshape.h` / `.cpp` | `drawRegionSelection`: the selected faces, as coalesced runs |
 | `src/main.cpp` | window title: `NifSkope R` plus a build marker; and the three headless CLI operations |
 | `src/spells/havok.cpp` | `spCylinderToConvexHull`, the cylinder-to-hull spell; `spCVSFromRegion`, the hull-from-selection spell |
-| `src/nifskope_ui.cpp` | the Select Collision Region action, in the same exclusive group as Select Object / Select Vertex |
+| `src/nifskope_ui.cpp` | the Collision Region action, in the same exclusive group as Select Object / Select Vertex |
 | `src/ui/nifskope.ui` | removed the bare `Z` shortcut from `aViewCenter`; added `aSelectRegion` |
 | `NifSkope.pro` | `TARGET = NifSkopeR` |
 | `acpbuild.sh` | build helper |
@@ -1027,6 +1222,9 @@ splits targets on whitespace. The space exists only in the window title.
 | ALPHA 12.9 | the timings write themselves to `acp-log.txt` beside the executable, timestamped, with nothing to switch on |
 | ALPHA 13.0 | CoACD runs on a worker thread behind a progress dialog that names its stage and can be cancelled; its warnings are no longer discarded |
 | ALPHA 13.1 | optional `Reorder blocks on save`, in Settings -> General -> NIF, off by default |
+| ALPHA 13.2 | the painted vertex count in the corner of the view |
+| ALPHA 13.3 | the toolbar button is named `Collision Region`; a press that does not paint says why |
+| ALPHA 14 | a hull moves, turns and scales as a unit (X/Y/Z, Shift+X/Y/Z, S); right-click a hull to mirror it across X/Y/Z or duplicate it; a painted selection can be fitted with a capsule as well as a hull |
 
 ## Not done
 

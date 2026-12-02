@@ -352,7 +352,12 @@ private:
 		//! component of Vertex A / Vertex B, not a box width.  Which of the
 		//! two the W key means is decided in eventFilter() from the selected
 		//! block, so a box still gets Key_DimW.
-		Key_AxisW = 33
+		Key_AxisW = 33,
+		//! S pressed while a bhkConvexVerticesShape is selected: scale the
+		//! whole hull about its own centroid.  S is camera-back the rest of
+		//! the time, and which it means is decided in eventFilter() from the
+		//! selected block, exactly as W is.
+		Key_HullScale = 34
 	};
 
 	int convertKeyCode( int n ) const;

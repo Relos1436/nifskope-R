@@ -2806,7 +2806,9 @@ void GLView::wheelEvent( QWheelEvent * event )
 //   X/Y/Z      bhkConvexTransformShape  Transform translation on that axis
 //   X/Y/Z      bhkCapsuleShape          both end points together
 //   X/Y/Z      bhkRigidBodyT and co.    Translation on that axis
+//   X/Y/Z      bhkConvexVerticesShape   every vertex together
 //   Shift+X/Y/Z                         rotate about that axis instead
+//   S          bhkConvexVerticesShape   scale about the hull's own centroid
 //
 // A CYLINDER is the exception: its Vertex A / Vertex B are Vector4, and each
 // component is edited directly, so Shift and Ctrl pick a vertex rather than
@@ -2931,6 +2933,9 @@ bool GLView::eventFilter( QObject * o, QEvent * e )
 	bool	cylinder = ( scene->nifModel && scene->currentBlock.isValid()
 	                     && scene->nifModel->blockInherits( scene->currentBlock,
 	                                                        "bhkCylinderShape" ) );
+	bool	hull = ( scene->nifModel && scene->currentBlock.isValid()
+	                 && scene->nifModel->blockInherits( scene->currentBlock,
+	                                                    "bhkConvexVerticesShape" ) );
 	bool	isAxisKey = ( ke->key() == Qt::Key_X || ke->key() == Qt::Key_Y
 	                      || ke->key() == Qt::Key_Z || ke->key() == Qt::Key_W );
 	bool	isArrow = ( ke->key() == Qt::Key_Up || ke->key() == Qt::Key_Down
@@ -2981,6 +2986,14 @@ bool GLView::eventFilter( QObject * o, QEvent * e )
 	case Qt::Key_H:
 		k = Key_DimH;
 		break;
+	case Qt::Key_S:
+		// S is camera-back, and stays camera-back unless a convex hull is
+		// selected -- then it scales that hull.  Same trade W already makes
+		// for a box width, and it costs the camera key only while a hull is
+		// the current block.
+		if ( hull )
+			k = Key_HullScale;
+		break;
 	default:
 		break;
 	}
@@ -3004,7 +3017,8 @@ bool GLView::eventFilter( QObject * o, QEvent * e )
 	// a block the nudge can actually edit is selected, so type-ahead search in
 	// the Block List still works the rest of the time.
 	if ( k == Key_CapsuleRadius || k == Key_AxisX || k == Key_AxisY || k == Key_AxisZ
-	     || k == Key_AxisW || k == Key_DimW || k == Key_DimL || k == Key_DimH ) {
+	     || k == Key_AxisW || k == Key_DimW || k == Key_DimL || k == Key_DimH
+	     || k == Key_HullScale ) {
 		if ( press ) {
 			if ( acpLogOn() )
 				acpLog( QString( "  modkey k=%1 wouldClaim=%2" )
@@ -3171,11 +3185,14 @@ bool GLView::nudgeWouldClaim( int k ) const
 	case Key_AxisW:
 		// The fourth component exists only on a cylinder's Vertex A / Vertex B.
 		return nif->blockInherits( iBlock, "bhkCylinderShape" );
+	case Key_HullScale:
+		return nif->blockInherits( iBlock, "bhkConvexVerticesShape" );
 	case Key_AxisX:
 	case Key_AxisY:
 	case Key_AxisZ:
 		if ( nif->blockInherits( iBlock, { "bhkConvexTransformShape", "bhkTransformShape",
-		                                   "bhkCapsuleShape", "bhkCylinderShape" } ) )
+		                                   "bhkCapsuleShape", "bhkCylinderShape",
+		                                   "bhkConvexVerticesShape" } ) )
 			return true;
 		// Shift + axis rotates: a rigid body carries a Rotation, not a Translation.
 		return nif->getIndex( iBlock, ( kbd( Key_Shift ) ? "Rotation" : "Translation" ) ).isValid();
@@ -3185,16 +3202,31 @@ bool GLView::nudgeWouldClaim( int k ) const
 
 bool GLView::nudgeActive() const
 {
-	static const int	modifiers[8] = {
+	static const int	modifiers[9] = {
 		Key_CapsuleRadius, Key_AxisX, Key_AxisY, Key_AxisZ, Key_AxisW,
-		Key_DimW, Key_DimL, Key_DimH
+		Key_DimW, Key_DimL, Key_DimH, Key_HullScale
 	};
-	for ( int i = 0; i < 8; i++ ) {
+	for ( int i = 0; i < 9; i++ ) {
 		if ( kbd( modifiers[i] ) && nudgeWouldClaim( modifiers[i] ) )
 			return true;
 	}
 	return false;
 }
+
+//! The support distance of a half space: the largest dot product of `n` with
+//! any hull vertex.  A bhkConvexVerticesShape's stored `w` is this distance
+//! negated, give or take whatever offset that particular file carries.
+static float hullSupport( const Vector3 & n, const QVector<Vector4> & verts )
+{
+	float	best = -3.0e38f;
+	for ( const Vector4 & v : verts ) {
+		float	t = Vector3::dotproduct( n, Vector3( v ) );
+		if ( t > best )
+			best = t;
+	}
+	return ( best > -3.0e38f ? best : 0.0f );
+}
+
 
 bool GLView::nudgeApply( int steps )
 {
@@ -3304,6 +3336,106 @@ bool GLView::nudgeApply( int steps )
 			n = NUDGE_STEP;		// a half-extent must never reach zero
 		v[c] = n;
 		nif->set<Vector3>( i, v );
+		return true;
+	}
+
+	// -------------------------------------------------------------------
+	// A CONVEX HULL, moved as a unit.
+	//
+	// bhkConvexVerticesShape has no transform of its own -- it is a bag of
+	// vertices beside a bag of half spaces -- so until now converting a
+	// cylinder to a hull was the LAST edit that shape could ever receive.
+	// The nudge had nothing to grab, and a hull one unit out of place had to
+	// be rebuilt from scratch.
+	//
+	//   X / Y / Z           translate the whole hull
+	//   Shift + X / Y / Z   rotate it about its own centroid
+	//   S                   scale it about its own centroid
+	//
+	// Every plane keeps its OWN offset from the vertex it supports, rather
+	// than being recomputed to a fixed convention.  A hull may fold in a
+	// radius term, carry a deliberate outward grow, or -- on a file from
+	// before the 2026-11-29 sign fix -- store the inverted sign, and moving
+	// a shape is not the moment to silently change any of those.  Translate
+	// and rotate are rigid, so preserving the offset is exact; scale keeps it
+	// a fixed distance while the geometry around it grows.
+	//
+	// The arrays are left in the order they were found.  Vanilla files keep
+	// both sorted lexicographically, but neither is indexed by anything else,
+	// and re-sorting on every tap would make the rows jump about in Block
+	// Details while you are watching the number you are editing.
+	// -------------------------------------------------------------------
+	if ( nif->blockInherits( iBlock, "bhkConvexVerticesShape" ) ) {
+		QVector<Vector4>	verts = nif->getArray<Vector4>( iBlock, "Vertices" );
+		QVector<Vector4>	norms = nif->getArray<Vector4>( iBlock, "Normals" );
+		if ( verts.size() < 4 )
+			return false;
+
+		// Measured before anything moves, written back after.
+		QVector<float>	delta( norms.size(), 0.0f );
+		for ( int i = 0; i < norms.size(); i++ )
+			delta[i] = norms[i][3] + hullSupport( Vector3( norms[i] ), verts );
+
+		Vector3	c( 0.0f, 0.0f, 0.0f );
+		for ( const Vector4 & v : verts )
+			c = c + Vector3( v );
+		c = c / float( verts.size() );
+
+		if ( kbd( Key_HullScale ) ) {
+			// Sized so the vertex furthest from the centroid moves one
+			// NUDGE_STEP per tap, which keeps the key's feel the same as
+			// every other nudge rather than making it depend on the hull.
+			float	r = 0.0f;
+			for ( const Vector4 & v : verts ) {
+				float	t = ( Vector3( v ) - c ).length();
+				if ( t > r )
+					r = t;
+			}
+			if ( r < 1.0e-6f )
+				return false;		// degenerate: nothing to scale about
+			float	rn = r + d;
+			if ( rn < NUDGE_STEP )
+				rn = NUDGE_STEP;	// never let a hull collapse or turn inside out
+			float	sc = rn / r;
+			for ( int i = 0; i < verts.size(); i++ ) {
+				Vector3	q = c + ( ( Vector3( verts[i] ) - c ) * sc );
+				verts[i] = Vector4( q[0], q[1], q[2], verts[i][3] );
+			}
+		} else {
+			int	hAxis = ( kbd( Key_AxisX ) ? 0 : ( kbd( Key_AxisY ) ? 1
+			              : ( kbd( Key_AxisZ ) ? 2 : -1 ) ) );
+			if ( hAxis < 0 )
+				return false;
+
+			if ( kbd( Key_Shift ) ) {
+				float	ang = float( steps ) * NUDGE_ROT_STEP
+				              * float( 3.14159265358979324 / 180.0 );
+				Matrix	rd;
+				rd.fromEuler( ( hAxis == 0 ? ang : 0.0f ), ( hAxis == 1 ? ang : 0.0f ),
+				              ( hAxis == 2 ? ang : 0.0f ) );
+				for ( int i = 0; i < verts.size(); i++ ) {
+					Vector3	q = c + ( rd * ( Vector3( verts[i] ) - c ) );
+					verts[i] = Vector4( q[0], q[1], q[2], verts[i][3] );
+				}
+				// A rotation is orthonormal, so the normals stay unit length
+				// and only need turning, never renormalising.
+				for ( int i = 0; i < norms.size(); i++ ) {
+					Vector3	n = rd * Vector3( norms[i] );
+					norms[i] = Vector4( n[0], n[1], n[2], norms[i][3] );
+				}
+			} else {
+				for ( int i = 0; i < verts.size(); i++ ) {
+					unsigned int	cc = (unsigned int) hAxis;
+					verts[i][cc] = verts[i][cc] + d;
+				}
+			}
+		}
+
+		for ( int i = 0; i < norms.size(); i++ )
+			norms[i][3] = delta[i] - hullSupport( Vector3( norms[i] ), verts );
+
+		nif->setArray<Vector4>( iBlock, "Vertices", verts );
+		nif->setArray<Vector4>( iBlock, "Normals", norms );
 		return true;
 	}
 

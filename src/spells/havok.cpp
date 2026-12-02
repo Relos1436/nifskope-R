@@ -1728,6 +1728,616 @@ public:
 REGISTER_SPELL( spClearRegionSelection )
 
 
+// ---------------------------------------------------------------------------
+// ACP: shared plumbing for the spells below.
+// ---------------------------------------------------------------------------
+
+//! Add `iAdded` to the collision `iSibling` already belongs to.
+//!
+//! The rules are the ones Create Convex Shapes follows at its own write site:
+//! an existing bhkListShape gains a member, a lone shape is wrapped in a new
+//! list together with the newcomer.  That code is inline in spCreateCVS::cast
+//! and relied on by the whole generator, so it is reproduced here rather than
+//! refactored out of it -- the same call this fork already made once, for the
+//! combine prompt.
+//!
+//! Block numbers shift when a block is inserted, so every number is taken
+//! fresh from a QPersistentModelIndex at the moment it is used.
+//!
+//! Returns false, leaving `iAdded` in the file but attached to nothing, when
+//! the sibling is itself unreferenced.
+static bool acpAttachBeside( NifModel * nif, const QPersistentModelIndex & iSibling,
+							 const QPersistentModelIndex & iAdded )
+{
+	if ( !( nif && iSibling.isValid() && iAdded.isValid() ) )
+		return false;
+
+	auto	appendTo = [nif, &iAdded] ( const QModelIndex & iList ) -> bool
+	{
+		QVector<qint32>	subs = nif->getLinkArray( iList, "Sub Shapes" );
+		subs << nif->getBlockNumber( iAdded );
+		nif->set<uint>( iList, "Num Sub Shapes", uint( subs.size() ) );
+		nif->updateArraySize( iList, "Sub Shapes" );
+		nif->setLinkArray( iList, "Sub Shapes", subs );
+		// Filters is parallel to Sub Shapes; leaving it short writes a file
+		// that reads back with one shape missing its filter.
+		nif->set<uint>( iList, "Num Filters", uint( subs.size() ) );
+		nif->updateArraySize( iList, "Filters" );
+		return true;
+	};
+
+	// The sibling IS the list -- which is the case when the caller handed us
+	// the collision's root shape rather than one of its members.
+	if ( nif->blockInherits( iSibling, "bhkListShape" ) )
+		return appendTo( iSibling );
+
+	int	sibling = nif->getBlockNumber( iSibling );
+	int	n = nif->getBlockCount();
+
+	// The sibling is a member of a list.
+	for ( int b = 0; b < n; b++ ) {
+		QModelIndex	iB = nif->getBlockIndex( b );
+		if ( !nif->blockInherits( iB, "bhkListShape" ) )
+			continue;
+		if ( !nif->getLinkArray( iB, "Sub Shapes" ).contains( sibling ) )
+			continue;
+		return appendTo( iB );
+	}
+
+	// The sibling hangs directly off a rigid body: wrap both in a new list.
+	for ( int b = 0; b < n; b++ ) {
+		QPersistentModelIndex	iHolder( nif->getBlockIndex( b ) );
+		QModelIndex	iLink = nif->getIndex( iHolder, "Shape" );
+		if ( !( iLink.isValid() && nif->getLink( iLink ) == sibling ) )
+			continue;
+
+		QPersistentModelIndex	iList( nif->insertNiBlock( "bhkListShape" ) );
+		if ( !iList.isValid() )
+			return false;
+
+		QVector<qint32>	subs;
+		subs << nif->getBlockNumber( iSibling ) << nif->getBlockNumber( iAdded );
+		nif->set<uint>( iList, "Num Sub Shapes", uint( subs.size() ) );
+		nif->updateArraySize( iList, "Sub Shapes" );
+		nif->setLinkArray( iList, "Sub Shapes", subs );
+		nif->set<uint>( iList, "Num Filters", uint( subs.size() ) );
+		nif->updateArraySize( iList, "Filters" );
+
+		// A list carries a Material of its own.  It is taken from the shape
+		// that was already there, never defaulted: the material is chosen per
+		// weapon, and a default here is how a dagger material ends up on an axe.
+		NifValue	material = nif->getValue( nif->getIndex( iSibling, "Material" ) );
+		if ( material.isValid() ) {
+			if ( NifItem * it = nif->getItem( iList, "Material" ); it )
+				nif->setItemValue( it, material );
+		}
+
+		nif->setLink( nif->getIndex( iHolder, "Shape" ), nif->getBlockNumber( iList ) );
+		return true;
+	}
+
+	return false;
+}
+
+//! An independent copy of a bhkConvexVerticesShape, as a new block.
+//!
+//! Everything is read before the insert, because inserting renumbers blocks.
+static QModelIndex acpCloneHull( NifModel * nif, const QModelIndex & iSrc )
+{
+	QVector<Vector4>	verts = nif->getArray<Vector4>( iSrc, "Vertices" );
+	QVector<Vector4>	norms = nif->getArray<Vector4>( iSrc, "Normals" );
+	float	radius = nif->get<float>( iSrc, "Radius" );
+	NifValue	material = nif->getValue( nif->getIndex( iSrc, "Material" ) );
+
+	if ( verts.size() < 4 )
+		return {};
+
+	QModelIndex	iNew = nif->insertNiBlock( "bhkConvexVerticesShape" );
+	if ( !iNew.isValid() )
+		return {};
+
+	nif->set<uint>( iNew, "Num Vertices", uint( verts.size() ) );
+	nif->updateArraySize( iNew, "Vertices" );
+	nif->setArray<Vector4>( iNew, "Vertices", verts );
+
+	nif->set<uint>( iNew, "Num Normals", uint( norms.size() ) );
+	nif->updateArraySize( iNew, "Normals" );
+	nif->setArray<Vector4>( iNew, "Normals", norms );
+
+	nif->set<float>( iNew, "Radius", radius );
+
+	if ( material.isValid() ) {
+		if ( NifItem * it = nif->getItem( iNew, "Material" ); it )
+			nif->setItemValue( it, material );
+	}
+
+	return iNew;
+}
+
+
+//! Mirrors a convex hull across one of the shape space's own axis planes,
+//! leaving the original where it is and adding the reflection beside it.
+//!
+//! A crossguard, a pair of quillons, the two wings of an axe head: symmetric
+//! parts are where this fork's remaining error lives, and building one side
+//! well then reflecting it is both half the work and exactly symmetric, which
+//! hand-building the second side never is.
+//!
+//! THE HALF SPACES NEED NO RECOMPUTING.  Reflecting through the plane
+//! `axis = 0` negates one component of every vertex and of every normal, and
+//! the dot product of two reflected vectors equals the dot product of the
+//! originals -- so each plane's support distance, and with it the stored w,
+//! comes out identical.  That holds whatever convention the file's w follows,
+//! the inverted sign of anything built before 2026-11-29 included, so a
+//! mirror cannot quietly change a hull's convention in either direction.
+//!
+//! A reflection reverses orientation, and a convex hull has no winding to
+//! reverse: the vertices are a set and the planes are stated outright.
+class spAcpMirrorHull : public Spell
+{
+public:
+	virtual int mirrorAxis() const = 0;
+	virtual QString axisName() const = 0;
+
+	QString name() const override { return Spell::tr( "Mirror Hull Across %1" ).arg( axisName() ); }
+	QString page() const override { return Spell::tr( "Havok" ); }
+
+	bool isApplicable( const NifModel * nif, const QModelIndex & index ) override
+	{
+		return nif && nif->isNiBlock( index, "bhkConvexVerticesShape" );
+	}
+
+	QModelIndex cast( NifModel * nif, const QModelIndex & iBlock ) override
+	{
+		QPersistentModelIndex	iSrc( iBlock );
+		if ( !iSrc.isValid() )
+			return {};
+
+		QPersistentModelIndex	iNew( acpCloneHull( nif, iSrc ) );
+		if ( !iNew.isValid() ) {
+			QMessageBox::warning( nullptr, "NifSkope",
+				Spell::tr( "This shape has fewer than four vertices, so there is nothing to mirror." ) );
+			return {};
+		}
+
+		unsigned int	c = (unsigned int) mirrorAxis();
+
+		QVector<Vector4>	verts = nif->getArray<Vector4>( iNew, "Vertices" );
+		for ( int i = 0; i < verts.size(); i++ )
+			verts[i][c] = -verts[i][c];
+		nif->setArray<Vector4>( iNew, "Vertices", verts );
+
+		QVector<Vector4>	norms = nif->getArray<Vector4>( iNew, "Normals" );
+		for ( int i = 0; i < norms.size(); i++ )
+			norms[i][c] = -norms[i][c];
+		nif->setArray<Vector4>( iNew, "Normals", norms );
+
+		if ( !acpAttachBeside( nif, iSrc, iNew ) ) {
+			QMessageBox::warning( nullptr, "NifSkope",
+				Spell::tr( "The mirrored hull was created, but nothing in this file references the shape"
+						   " it was mirrored from, so there was no collision to add it to. It is the"
+						   " last block in the file; link it up by hand." ) );
+		}
+
+		return QModelIndex( iNew );
+	}
+};
+
+class spAcpMirrorHullX final : public spAcpMirrorHull
+{
+public:
+	int mirrorAxis() const override final { return 0; }
+	QString axisName() const override final { return QStringLiteral( "X" ); }
+};
+
+class spAcpMirrorHullY final : public spAcpMirrorHull
+{
+public:
+	int mirrorAxis() const override final { return 1; }
+	QString axisName() const override final { return QStringLiteral( "Y" ); }
+};
+
+class spAcpMirrorHullZ final : public spAcpMirrorHull
+{
+public:
+	int mirrorAxis() const override final { return 2; }
+	QString axisName() const override final { return QStringLiteral( "Z" ); }
+};
+
+REGISTER_SPELL( spAcpMirrorHullX )
+REGISTER_SPELL( spAcpMirrorHullY )
+REGISTER_SPELL( spAcpMirrorHullZ )
+
+
+//! An unmirrored copy of a convex hull, in the same place.
+//!
+//! On its own this does nothing visible -- the copy sits exactly on top of the
+//! original.  It is the first half of building a repeated part: duplicate
+//! three times, then turn each copy 90 degrees with Shift + X/Y/Z, which is
+//! how a four-flanged mace head is made out of one well-fitted flange.
+class spAcpDuplicateHull final : public Spell
+{
+public:
+	QString name() const override final { return Spell::tr( "Duplicate Hull" ); }
+	QString page() const override final { return Spell::tr( "Havok" ); }
+
+	bool isApplicable( const NifModel * nif, const QModelIndex & index ) override final
+	{
+		return nif && nif->isNiBlock( index, "bhkConvexVerticesShape" );
+	}
+
+	QModelIndex cast( NifModel * nif, const QModelIndex & iBlock ) override final
+	{
+		QPersistentModelIndex	iSrc( iBlock );
+		if ( !iSrc.isValid() )
+			return {};
+
+		QPersistentModelIndex	iNew( acpCloneHull( nif, iSrc ) );
+		if ( !iNew.isValid() ) {
+			QMessageBox::warning( nullptr, "NifSkope",
+				Spell::tr( "This shape has fewer than four vertices, so there is nothing to duplicate." ) );
+			return {};
+		}
+
+		if ( !acpAttachBeside( nif, iSrc, iNew ) ) {
+			QMessageBox::warning( nullptr, "NifSkope",
+				Spell::tr( "The copy was created, but nothing in this file references the shape it was"
+						   " copied from, so there was no collision to add it to. It is the last block"
+						   " in the file; link it up by hand." ) );
+		}
+
+		return QModelIndex( iNew );
+	}
+};
+
+REGISTER_SPELL( spAcpDuplicateHull )
+
+
+//! The shape a NiNode's collision hangs off: NiNode -> Collision Object ->
+//! Body -> Shape.  Invalid when the node carries no collision yet.
+static QModelIndex acpCollisionRootShape( NifModel * nif, const QModelIndex & iNode )
+{
+	if ( !( nif && iNode.isValid() ) )
+		return {};
+	qint32	col = nif->getLink( iNode, "Collision Object" );
+	if ( col < 0 )
+		return {};
+	qint32	body = nif->getLink( nif->getBlockIndex( col ), "Body" );
+	if ( body < 0 )
+		return {};
+	qint32	shape = nif->getLink( nif->getBlockIndex( body ), "Shape" );
+	if ( shape < 0 )
+		return {};
+	return nif->getBlockIndex( shape );
+}
+
+//! The material already in use on this weapon's collision, taken from the
+//! root shape or, when that is a list, from its first member.
+//!
+//! Never defaulted.  The material is chosen per weapon, and a default here is
+//! how a dagger material ends up on an axe.
+static NifValue acpCollisionMaterial( NifModel * nif, const QModelIndex & iRoot )
+{
+	if ( !( nif && iRoot.isValid() ) )
+		return NifValue();
+	if ( nif->blockInherits( iRoot, "bhkListShape" ) ) {
+		QVector<qint32>	subs = nif->getLinkArray( iRoot, "Sub Shapes" );
+		for ( qint32 b : subs ) {
+			NifValue	v = nif->getValue( nif->getIndex( nif->getBlockIndex( b ), "Material" ) );
+			if ( v.isValid() )
+				return v;
+		}
+	}
+	return nif->getValue( nif->getIndex( iRoot, "Material" ) );
+}
+
+//! The dominant eigenvector of a symmetric 3x3 matrix, by cyclic Jacobi
+//! rotation.  `m` is consumed.
+//!
+//! Jacobi rather than anything cleverer because the matrix is 3x3 and
+//! symmetric, so it always converges, has no pivoting to get wrong, and needs
+//! no library.  Sweeps are capped in case a degenerate input never settles.
+static Vector3 acpDominantAxis( double m[3][3] )
+{
+	double	v[3][3] = { { 1.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 }, { 0.0, 0.0, 1.0 } };
+
+	for ( int sweep = 0; sweep < 32; sweep++ ) {
+		double	off = m[0][1] * m[0][1] + m[0][2] * m[0][2] + m[1][2] * m[1][2];
+		if ( off < 1.0e-20 )
+			break;
+		for ( int p = 0; p < 2; p++ ) {
+			for ( int q = p + 1; q < 3; q++ ) {
+				if ( fabs( m[p][q] ) < 1.0e-22 )
+					continue;
+				double	theta = ( m[q][q] - m[p][p] ) / ( 2.0 * m[p][q] );
+				double	t = ( theta >= 0.0 ? 1.0 : -1.0 )
+				            / ( fabs( theta ) + sqrt( theta * theta + 1.0 ) );
+				double	c = 1.0 / sqrt( t * t + 1.0 );
+				double	s = t * c;
+				for ( int k = 0; k < 3; k++ ) {
+					double	a = m[k][p], b = m[k][q];
+					m[k][p] = c * a - s * b;
+					m[k][q] = s * a + c * b;
+				}
+				for ( int k = 0; k < 3; k++ ) {
+					double	a = m[p][k], b = m[q][k];
+					m[p][k] = c * a - s * b;
+					m[q][k] = s * a + c * b;
+				}
+				for ( int k = 0; k < 3; k++ ) {
+					double	a = v[k][p], b = v[k][q];
+					v[k][p] = c * a - s * b;
+					v[k][q] = s * a + c * b;
+				}
+			}
+		}
+	}
+
+	int	best = 0;
+	for ( int i = 1; i < 3; i++ ) {
+		if ( m[i][i] > m[best][best] )
+			best = i;
+	}
+	Vector3	a( float( v[0][best] ), float( v[1][best] ), float( v[2][best] ) );
+	a.normalize();
+	return a;
+}
+
+
+//! Fits a capsule to the painted faces.
+//!
+//! The paint tool could only ever make hulls, which left the one part of a
+//! weapon that is always a capsule -- the haft, the grip -- as the one part
+//! painting could not build.
+//!
+//! THE RADIUS IS INSCRIBED, NOT ENCLOSING, and that is deliberately the
+//! opposite of the rule hulls follow.  A grip is a narrow waist between a
+//! pommel and a guard; the toolkit's own workflow notes name a fat capsule as
+//! the defect outright, and record that enlarging one to cover the handle put
+//! collision outside the handle, which is what the player actually feels.  So
+//! the suggested radius is the SMALLEST perpendicular distance from the fitted
+//! axis to a painted vertex: the largest capsule that still fits inside.
+//!
+//! It is only suggested.  A single stray vertex near the axis -- an end cap's
+//! centre point is the classic one, and it has cost this project a build
+//! before -- drags the minimum down with nothing on screen to say so, so the
+//! dialog prints the smallest, median and largest distance together and lets
+//! the number be overridden before anything is written.
+//!
+//! THE END POINTS ARE THE PAINTED EXTENT, not pulled in by the radius.  Havok
+//! caps a capsule with a hemisphere at each end, so the shape does reach half
+//! a radius past them -- into the pommel and the guard, which have collision
+//! of their own.  That matches what build_sword does with its seams, and it
+//! is the whole reason this is worth having: the seam is cut below the
+//! pommel's flare, so the fitted capsule comes out SHORT of the part the hand
+//! closes on, and two attempts to detect the grip tube numerically were both
+//! backed out for returning nonsense.  Painting it is that detection, by eye.
+class spAcpCapsuleFromRegion final : public Spell
+{
+public:
+	QString name() const override final { return Spell::tr( "Create Capsule from Selection" ); }
+	QString page() const override final { return Spell::tr( "Havok" ); }
+
+	bool isApplicable( const NifModel * nif, const QModelIndex & index ) override final
+	{
+		if ( !( nif && nif->getBSVersion() > 0 && index.isValid() ) )
+			return false;
+
+		Scene *	scene = spCVSFromRegion::getScene( nif );
+		Shape *	s = spCVSFromRegion::getRegionShape( nif, scene );
+		if ( !s )
+			return false;
+
+		QModelIndex	iBlock = nif->getBlockIndex( index );
+		int	b = nif->getBlockNumber( iBlock );
+		if ( b < 0 )
+			return false;
+		int	shapeBlock = scene->regionShapeBlock;
+		return ( b == shapeBlock || b == nif->getParent( shapeBlock ) );
+	}
+
+	static bool settingsDialog( float & radius, float rMin, float rMed, float rMax,
+								float length, int nVerts );
+
+	QModelIndex cast( NifModel * nif, const QModelIndex & index ) override final;
+};
+
+bool spAcpCapsuleFromRegion::settingsDialog( float & radius, float rMin, float rMed, float rMax,
+											 float length, int nVerts )
+{
+	QDialog	dlg;
+	dlg.setWindowTitle( Spell::tr( "Create Capsule from Selection" ) );
+	QVBoxLayout *	vbox = new QVBoxLayout;
+	dlg.setLayout( vbox );
+
+	spCreateCVS::addLabel( vbox, Spell::tr( "Fitted to %1 painted vertices." ).arg( nVerts ) );
+	spCreateCVS::addLabel( vbox, Spell::tr( "Axis length %1 Havok units, end to end." )
+							.arg( double( length ), 0, 'f', 4 ) );
+	spCreateCVS::addLabel( vbox, Spell::tr( "Distance from the axis: smallest %1, median %2, largest %3." )
+							.arg( double( rMin ), 0, 'f', 4 )
+							.arg( double( rMed ), 0, 'f', 4 )
+							.arg( double( rMax ), 0, 'f', 4 ) );
+	spCreateCVS::addLabel( vbox, Spell::tr( "The radius is the largest capsule that stays INSIDE the" ) );
+	spCreateCVS::addLabel( vbox, Spell::tr( "painted surface, so it defaults to the smallest distance." ) );
+	spCreateCVS::addLabel( vbox, Spell::tr( "If that is far below the median, a stray vertex near the" ) );
+	spCreateCVS::addLabel( vbox, Spell::tr( "axis is pulling it down -- an end cap's centre, usually." ) );
+	spCreateCVS::addLabel( vbox, QString() );
+
+	auto	spnRadius = spCreateCVS::addSpinBox( vbox, Spell::tr( "Radius (in Havok units)" ),
+												 double( radius ), 0.0001, 100.0, 4 );
+
+	spCreateCVS::addLabel( vbox, QString() );
+
+	QHBoxLayout *	hbox = new QHBoxLayout;
+	vbox->addLayout( hbox );
+
+	QPushButton *	ok = new QPushButton;
+	ok->setText( Spell::tr( "Ok" ) );
+	hbox->addWidget( ok );
+
+	QPushButton *	cancel = new QPushButton;
+	cancel->setText( Spell::tr( "Cancel" ) );
+	hbox->addWidget( cancel );
+
+	QObject::connect( ok, &QPushButton::clicked, &dlg, &QDialog::accept );
+	QObject::connect( cancel, &QPushButton::clicked, &dlg, &QDialog::reject );
+
+	if ( dlg.exec() != QDialog::Accepted )
+		return false;
+
+	radius = float( spnRadius->value() );
+	return true;
+}
+
+QModelIndex spAcpCapsuleFromRegion::cast( NifModel * nif, const QModelIndex & index )
+{
+	Scene *	scene = spCVSFromRegion::getScene( nif );
+	Shape *	s = spCVSFromRegion::getRegionShape( nif, scene );
+	if ( !s )
+		return index;
+
+	// The NiNode the collision belongs to, which is also the frame the painted
+	// vertices have to be expressed in.
+	QModelIndex	iBlock = nif->getBlockIndex( index );
+	QPersistentModelIndex	iParent( iBlock );
+	if ( !nif->blockInherits( iParent, "NiNode" ) ) {
+		iParent = nif->getBlockIndex( nif->getParent( iBlock ) );
+		if ( !( iParent.isValid() && nif->blockInherits( iParent, "NiNode" ) ) )
+			return index;
+	}
+
+	// Gathered NOW, before any dialog can run an event loop: a repaint
+	// rebuilds the scene and deletes every Shape in it, and writing through a
+	// Shape pointer afterwards corrupted the heap once already.
+	QVector<Vector3>	pts;
+	{
+		const Transform &	trans = s->localTrans( nif->getBlockNumber( iParent ) );
+		float	havokScale = spCreateCVS::getHavokScale( nif );
+		QSet<quint32>	usedVerts;
+		for ( quint32 t : scene->regionTris ) {
+			if ( qsizetype( t ) >= s->triangles.size() )
+				continue;
+			const Triangle &	tri = s->triangles.at( qsizetype( t ) );
+			for ( int e = 0; e < 3; e++ ) {
+				quint32	iv = quint32( tri[e] );
+				if ( qsizetype( iv ) < s->verts.size() )
+					usedVerts.insert( iv );
+			}
+		}
+		QList<quint32>	ordered( usedVerts.constBegin(), usedVerts.constEnd() );
+		std::sort( ordered.begin(), ordered.end() );	// same selection, same fit
+		pts.reserve( ordered.size() );
+		for ( quint32 iv : ordered )
+			pts.append( trans * s->verts.at( qsizetype( iv ) ) / havokScale );
+	}
+	s = nullptr;
+	scene = nullptr;
+
+	if ( pts.size() < 6 ) {
+		QMessageBox::warning( nullptr, "NifSkope",
+			Spell::tr( "The selection covers %1 vertices. A capsule needs an axis to fit, so paint more"
+					   " of the part -- along its length, not across it -- or press B to grow the"
+					   " selection." ).arg( pts.size() ) );
+		return index;
+	}
+
+	// Centroid, then the covariance matrix of the painted cloud.  Its dominant
+	// eigenvector is the direction the cloud is most spread along, which for a
+	// grip or a haft is the axis down it.
+	Vector3	c( 0.0f, 0.0f, 0.0f );
+	for ( const Vector3 & p : pts )
+		c = c + p;
+	c = c / float( pts.size() );
+
+	double	cov[3][3] = { { 0.0, 0.0, 0.0 }, { 0.0, 0.0, 0.0 }, { 0.0, 0.0, 0.0 } };
+	for ( const Vector3 & p : pts ) {
+		double	d[3] = { double( p[0] - c[0] ), double( p[1] - c[1] ), double( p[2] - c[2] ) };
+		for ( int i = 0; i < 3; i++ ) {
+			for ( int j = 0; j < 3; j++ )
+				cov[i][j] += d[i] * d[j];
+		}
+	}
+
+	Vector3	axis = acpDominantAxis( cov );
+	if ( axis.length() < 0.5f ) {
+		QMessageBox::warning( nullptr, "NifSkope",
+			Spell::tr( "No axis could be fitted to this selection." ) );
+		return index;
+	}
+
+	// The painted extent along the axis, and the perpendicular distances.
+	float	tMin = 3.0e38f, tMax = -3.0e38f;
+	QVector<float>	perp;
+	perp.reserve( pts.size() );
+	for ( const Vector3 & p : pts ) {
+		Vector3	rel = p - c;
+		float	t = Vector3::dotproduct( rel, axis );
+		if ( t < tMin )
+			tMin = t;
+		if ( t > tMax )
+			tMax = t;
+		perp.append( ( rel - axis * t ).length() );
+	}
+
+	QVector<float>	sorted = perp;
+	std::sort( sorted.begin(), sorted.end() );
+	float	rMin = sorted.first();
+	float	rMax = sorted.last();
+	float	rMed = sorted.at( sorted.size() / 2 );
+
+	float	length = tMax - tMin;
+	if ( length < 1.0e-5f ) {
+		QMessageBox::warning( nullptr, "NifSkope",
+			Spell::tr( "The painted faces have no extent along the fitted axis, so there is no capsule"
+					   " to make from them." ) );
+		return index;
+	}
+
+	float	radius = rMin;
+	if ( radius < 0.0001f )
+		radius = 0.0001f;
+	if ( !settingsDialog( radius, rMin, rMed, rMax, length, int( pts.size() ) ) )
+		return index;
+
+	Vector3	p1 = c + axis * tMin;
+	Vector3	p2 = c + axis * tMax;
+
+	QPersistentModelIndex	iRoot( acpCollisionRootShape( nif, iParent ) );
+	NifValue	material = acpCollisionMaterial( nif, iRoot );
+
+	QPersistentModelIndex	iCap( nif->insertNiBlock( "bhkCapsuleShape" ) );
+	if ( !iCap.isValid() )
+		return index;
+
+	nif->set<Vector3>( iCap, "First Point", p1 );
+	nif->set<Vector3>( iCap, "Second Point", p2 );
+	// A capsule stores its radius three times and all three must agree, or the
+	// shape renders and collides inconsistently.
+	nif->set<float>( iCap, "Radius", radius );
+	nif->set<float>( iCap, "Radius 1", radius );
+	nif->set<float>( iCap, "Radius 2", radius );
+
+	if ( material.isValid() ) {
+		if ( NifItem * it = nif->getItem( iCap, "Material" ); it )
+			nif->setItemValue( it, material );
+	}
+
+	if ( !( iRoot.isValid() && acpAttachBeside( nif, iRoot, iCap ) ) ) {
+		QMessageBox::warning( nullptr, "NifSkope",
+			Spell::tr( "The capsule was created, but this node carries no collision to add it to, so it"
+					   " is the last block in the file and is linked to nothing. Its material is"
+					   " NifSkope's default rather than this weapon's -- set both by hand." ) );
+	}
+
+	// The selection stays painted, as it does after a hull: a region usually
+	// wants a second look, and the shape just made is easy to mistake for the
+	// faces it came from.  Esc, or Clear Painted Selection, drops it.
+	return QModelIndex( iCap );
+}
+
+REGISTER_SPELL( spAcpCapsuleFromRegion )
+
+
 //! Transforms Havok constraints
 class spConstraintHelper final : public Spell
 {
